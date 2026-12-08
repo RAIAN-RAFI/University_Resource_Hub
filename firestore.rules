@@ -1,0 +1,219 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isActiveAccount() {
+      return isSignedIn() && (
+        !exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
+        (userDoc().accountStatus != 'suspended' && userDoc().accountStatus != 'banned')
+      );
+    }
+
+    // SINGLE ADMIN SYSTEM ONLY ('admin' or 'student')
+    function isAdmin() {
+      return isActiveAccount() && (
+        request.auth.token.role == 'admin' ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && userDoc().role == 'admin')
+      );
+    }
+
+    match /users/{userId} {
+      allow read: if true;
+
+      // New registrations ALWAYS receive 'student' and 'active'
+      allow create: if isSignedIn()
+        && request.auth.uid == userId
+        && request.resource.data.role == 'student'
+        && request.resource.data.accountStatus == 'active';
+
+      // Users can edit their own profile EXCEPT role and accountStatus
+      allow update: if (
+        isSignedIn()
+        && request.auth.uid == userId
+        && isActiveAccount()
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.accountStatus == resource.data.accountStatus
+      ) || isAdmin();
+
+      allow delete: if isAdmin();
+
+      // Strictly private user bookmarks & collections
+      match /bookmarks/{bookmarkId} {
+        allow read, write: if isSignedIn() && request.auth.uid == userId;
+      }
+      match /collections/{collectionId} {
+        allow read, write: if isSignedIn() && request.auth.uid == userId;
+      }
+    }
+
+    function contentCollectionRules(coll) {
+      return true;
+    }
+
+    // Academic Resources (`resources`), General Resources (`generalResources`), Research Papers (`researchPapers`)
+    match /resources/{itemId} {
+      allow read: if true;
+      allow create: if isActiveAccount() && request.resource.data.ownerId == request.auth.uid && request.resource.data.isVerified == false;
+      allow update: if (isActiveAccount() && resource.data.ownerId == request.auth.uid && request.resource.data.isVerified == resource.data.isVerified)
+        || isAdmin()
+        || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['viewCount', 'downloadCount', 'likeCount', 'bookmarkCount', 'commentCount', 'ratingSum', 'ratingCount']);
+      allow delete: if (isActiveAccount() && resource.data.ownerId == request.auth.uid) || isAdmin();
+
+      match /likes/{uid} {
+        allow read: if true;
+        allow write: if isActiveAccount() && request.auth.uid == uid;
+      }
+      match /ratings/{uid} {
+        allow read: if true;
+        allow write: if isActiveAccount() && request.auth.uid == uid && request.resource.data.rating >= 1 && request.resource.data.rating <= 5;
+      }
+      match /comments/{commentId} {
+        allow read: if true;
+        allow create: if isActiveAccount() && request.resource.data.userId == request.auth.uid;
+        allow update: if (isActiveAccount() && resource.data.userId == request.auth.uid) || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likeCount', 'replyCount']);
+        allow delete: if (isActiveAccount() && resource.data.userId == request.auth.uid) || isAdmin();
+
+        match /likes/{uid} {
+          allow read: if true;
+          allow write: if isActiveAccount() && request.auth.uid == uid;
+        }
+        match /replies/{replyId} {
+          allow read: if true;
+          allow create: if isActiveAccount() && request.resource.data.userId == request.auth.uid;
+          allow update: if (isActiveAccount() && resource.data.userId == request.auth.uid) || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likeCount']);
+          allow delete: if (isActiveAccount() && resource.data.userId == request.auth.uid) || isAdmin();
+          match /likes/{uid} {
+            allow read: if true;
+            allow write: if isActiveAccount() && request.auth.uid == uid;
+          }
+        }
+      }
+    }
+
+    match /generalResources/{itemId} {
+      allow read: if true;
+      allow create: if isActiveAccount() && request.resource.data.ownerId == request.auth.uid && request.resource.data.isVerified == false;
+      allow update: if (isActiveAccount() && resource.data.ownerId == request.auth.uid && request.resource.data.isVerified == resource.data.isVerified)
+        || isAdmin()
+        || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['viewCount', 'downloadCount', 'likeCount', 'bookmarkCount', 'commentCount']);
+      allow delete: if (isActiveAccount() && resource.data.ownerId == request.auth.uid) || isAdmin();
+
+      match /likes/{uid} { allow read: if true; allow write: if isActiveAccount() && request.auth.uid == uid; }
+      match /comments/{commentId} {
+        allow read: if true;
+        allow create: if isActiveAccount() && request.resource.data.userId == request.auth.uid;
+        allow update: if (isActiveAccount() && resource.data.userId == request.auth.uid) || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likeCount', 'replyCount']);
+        allow delete: if (isActiveAccount() && resource.data.userId == request.auth.uid) || isAdmin();
+        match /likes/{uid} { allow read: if true; allow write: if isActiveAccount() && request.auth.uid == uid; }
+        match /replies/{replyId} {
+          allow read: if true;
+          allow create: if isActiveAccount() && request.resource.data.userId == request.auth.uid;
+          allow update: if (isActiveAccount() && resource.data.userId == request.auth.uid) || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likeCount']);
+          allow delete: if (isActiveAccount() && resource.data.userId == request.auth.uid) || isAdmin();
+          match /likes/{uid} { allow read: if true; allow write: if isActiveAccount() && request.auth.uid == uid; }
+        }
+      }
+    }
+
+    match /researchPapers/{itemId} {
+      allow read: if true;
+      allow create: if isActiveAccount() && request.resource.data.ownerId == request.auth.uid && request.resource.data.verificationStatus == 'Unverified Submission';
+      allow update: if (isActiveAccount() && resource.data.ownerId == request.auth.uid && request.resource.data.verificationStatus == resource.data.verificationStatus)
+        || isAdmin()
+        || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['viewCount', 'downloadCount', 'likeCount', 'bookmarkCount', 'commentCount']);
+      allow delete: if (isActiveAccount() && resource.data.ownerId == request.auth.uid) || isAdmin();
+
+      match /likes/{uid} { allow read: if true; allow write: if isActiveAccount() && request.auth.uid == uid; }
+      match /comments/{commentId} {
+        allow read: if true;
+        allow create: if isActiveAccount() && request.resource.data.userId == request.auth.uid;
+        allow update: if (isActiveAccount() && resource.data.userId == request.auth.uid) || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likeCount', 'replyCount']);
+        allow delete: if (isActiveAccount() && resource.data.userId == request.auth.uid) || isAdmin();
+        match /likes/{uid} { allow read: if true; allow write: if isActiveAccount() && request.auth.uid == uid; }
+        match /replies/{replyId} {
+          allow read: if true;
+          allow create: if isActiveAccount() && request.resource.data.userId == request.auth.uid;
+          allow update: if (isActiveAccount() && resource.data.userId == request.auth.uid) || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likeCount']);
+          allow delete: if (isActiveAccount() && resource.data.userId == request.auth.uid) || isAdmin();
+          match /likes/{uid} { allow read: if true; allow write: if isActiveAccount() && request.auth.uid == uid; }
+        }
+      }
+    }
+
+    match /queries/{queryId} {
+      allow read: if true;
+      allow create: if isActiveAccount() && request.resource.data.askedById == request.auth.uid;
+      allow update: if (isActiveAccount() && resource.data.askedById == request.auth.uid)
+        || isAdmin()
+        || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['answerCount', 'isResolved', 'acceptedAnswerId']);
+      allow delete: if (isActiveAccount() && resource.data.askedById == request.auth.uid) || isAdmin();
+
+      match /answers/{answerId} {
+        allow read: if true;
+        allow create: if isActiveAccount() && request.resource.data.answeredById == request.auth.uid;
+        allow update: if (isActiveAccount() && resource.data.answeredById == request.auth.uid)
+          || isAdmin()
+          || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['upvotes', 'isAccepted']);
+        allow delete: if (isActiveAccount() && resource.data.answeredById == request.auth.uid) || isAdmin();
+
+        match /votes/{uid} {
+          allow read: if true;
+          allow write: if isActiveAccount() && request.auth.uid == uid;
+        }
+      }
+    }
+
+    match /reports/{reportId} {
+      allow create: if isActiveAccount() && request.resource.data.reportedBy == request.auth.uid && request.resource.data.status == 'Pending';
+      allow read: if isAdmin() || (isSignedIn() && resource.data.reportedBy == request.auth.uid);
+      allow update, delete: if isAdmin();
+    }
+
+    match /notifications/{notificationId} {
+      allow read, update, delete: if isSignedIn() && resource.data.recipientId == request.auth.uid;
+      allow create: if isActiveAccount();
+    }
+
+    match /announcements/{announcementId} {
+      allow read: if true;
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['commentCount']);
+      match /comments/{commentId} {
+        allow read: if true;
+        allow create: if isActiveAccount() && request.resource.data.userId == request.auth.uid;
+        allow update: if (isActiveAccount() && resource.data.userId == request.auth.uid) || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likeCount', 'replyCount']);
+        allow delete: if (isActiveAccount() && resource.data.userId == request.auth.uid) || isAdmin();
+        match /likes/{uid} { allow read: if true; allow write: if isActiveAccount() && request.auth.uid == uid; }
+        match /replies/{replyId} {
+          allow read: if true;
+          allow create: if isActiveAccount() && request.resource.data.userId == request.auth.uid;
+          allow update: if (isActiveAccount() && resource.data.userId == request.auth.uid) || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likeCount']);
+          allow delete: if (isActiveAccount() && resource.data.userId == request.auth.uid) || isAdmin();
+          match /likes/{uid} { allow read: if true; allow write: if isActiveAccount() && request.auth.uid == uid; }
+        }
+      }
+    }
+
+    // Admin-managed configuration collections
+    match /faculties/{id} { allow read: if true; allow write: if isAdmin(); }
+    match /departments/{id} { allow read: if true; allow write: if isAdmin(); }
+    match /semesters/{id} { allow read: if true; allow write: if isAdmin(); }
+    match /generalTopics/{id} { allow read: if true; allow write: if isAdmin(); }
+    match /researchFields/{id} { allow read: if true; allow write: if isAdmin(); }
+    match /routines/{id} { allow read: if true; allow write: if isAdmin(); }
+    match /settings/{id} { allow read: if true; allow write: if isAdmin(); }
+
+    match /adminLogs/{logId} {
+      allow read, create: if isAdmin();
+      allow update, delete: if false;
+    }
+  }
+}

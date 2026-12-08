@@ -1,8 +1,14 @@
 import { useState } from 'react';
 import { auth, db } from '../firebase';
-import { createUserWithEmailAndPassword, signInWithEmailAndPassword, updateProfile, sendPasswordResetEmail } from 'firebase/auth';
-import { doc, setDoc, serverTimestamp } from 'firebase/firestore';
+import {
+  createUserWithEmailAndPassword,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  updateProfile,
+} from 'firebase/auth';
+import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { useNavigate } from 'react-router-dom';
+import { ROLES } from '../utils/roles';
 
 function Login() {
   const [isSignUp, setIsSignUp] = useState(false);
@@ -12,21 +18,28 @@ function Login() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const navigate = useNavigate();
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
+    setSubmitting(true);
     try {
       if (isSignUp) {
         const userCredential = await createUserWithEmailAndPassword(auth, email, password);
-        await updateProfile(userCredential.user, { displayName: username });
+        await updateProfile(userCredential.user, { displayName: username.trim() });
 
+        // SECURITY RULE: New registrations ALWAYS receive the 'student' role.
         await setDoc(doc(db, 'users', userCredential.user.uid), {
-          username,
-          email,
+          username: username.trim(),
+          email: email.trim(),
           bio: '',
           linkedin: '',
+          faculty: '',
+          department: '',
+          role: ROLES.STUDENT,
+          accountStatus: 'active',
           createdAt: serverTimestamp(),
         });
       } else {
@@ -35,6 +48,8 @@ function Login() {
       navigate('/');
     } catch (err) {
       setError(err.message);
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -44,7 +59,7 @@ function Login() {
     setMessage('');
     try {
       await sendPasswordResetEmail(auth, email);
-      setMessage('Password reset email sent! Check your inbox (and spam folder).');
+      setMessage('Password reset email sent! Check your inbox.');
     } catch (err) {
       setError(err.message);
     }
@@ -52,93 +67,55 @@ function Login() {
 
   if (isResetMode) {
     return (
-      <div style={{ maxWidth: '400px', margin: '50px auto', textAlign: 'center' }}>
+      <div className="auth-page">
+        <span className="section-eyebrow">UNIVERSITY RESOURCE HUB · URH</span>
         <h1>Reset Password</h1>
-        <form onSubmit={handlePasswordReset} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-          <input
-            type="email"
-            placeholder="Your email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            required
-            style={{ padding: '10px' }}
-          />
-          <button type="submit" style={{ padding: '10px', cursor: 'pointer' }}>
-            Send Reset Email
-          </button>
+        <form onSubmit={handlePasswordReset}>
+          <input type="email" placeholder="Email address" value={email} onChange={(e) => setEmail(e.target.value)} required />
+          <button type="submit">Send Reset Email</button>
         </form>
-
-        {message && <p style={{ color: 'green' }}>{message}</p>}
-        {error && <p style={{ color: 'red' }}>{error}</p>}
-
+        {message && <p className="alert-inline alert-success">{message}</p>}
+        {error && <p className="alert-inline alert-error">{error}</p>}
         <p style={{ marginTop: '15px' }}>
-          <button
-            onClick={() => { setIsResetMode(false); setError(''); setMessage(''); }}
-            style={{ background: 'none', border: 'none', color: 'blue', cursor: 'pointer', textDecoration: 'underline' }}
-          >
-            Back to Login
-          </button>
+          <button type="button" onClick={() => { setIsResetMode(false); setError(''); setMessage(''); }}>Back to Sign In</button>
         </p>
       </div>
     );
   }
 
   return (
-    <div style={{ maxWidth: '400px', margin: '50px auto', textAlign: 'center' }}>
-      <h1>{isSignUp ? 'Sign Up' : 'Login'}</h1>
+    <div className="auth-page">
+      <span className="section-eyebrow">UNIVERSITY RESOURCE HUB · URH</span>
+      <h1>{isSignUp ? 'Create Student Account' : 'Sign In to URH'}</h1>
+      <p className="muted-text" style={{ marginTop: '-10px', marginBottom: '20px' }}>
+        {isSignUp
+          ? 'All new registrations start with the Student role.'
+          : 'Sign in to access academic resources, research papers, routines, and Q&A.'}
+      </p>
 
-      <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+      <form onSubmit={handleSubmit}>
         {isSignUp && (
-          <input
-            type="text"
-            placeholder="Username"
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            required
-            style={{ padding: '10px' }}
-          />
+          <input type="text" placeholder="Full Name / Username" value={username} onChange={(e) => setUsername(e.target.value)} required />
         )}
-        <input
-          type="email"
-          placeholder="Email"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          required
-          style={{ padding: '10px' }}
-        />
-        <input
-          type="password"
-          placeholder="Password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          required
-          style={{ padding: '10px' }}
-        />
-        <button type="submit" style={{ padding: '10px', cursor: 'pointer' }}>
-          {isSignUp ? 'Sign Up' : 'Login'}
+        <input type="email" placeholder="Email address" value={email} onChange={(e) => setEmail(e.target.value)} required />
+        <input type="password" placeholder="Password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+        <button type="submit" disabled={submitting}>
+          {submitting ? 'Please wait...' : isSignUp ? 'Create Student Account' : 'Sign In'}
         </button>
       </form>
 
-      {error && <p style={{ color: 'red' }}>{error}</p>}
+      {error && <p className="alert-inline alert-error" style={{ marginTop: '12px' }}>{error}</p>}
 
       {!isSignUp && (
-        <p style={{ marginTop: '10px' }}>
-          <button
-            onClick={() => { setIsResetMode(true); setError(''); setMessage(''); }}
-            style={{ background: 'none', border: 'none', color: 'blue', cursor: 'pointer', textDecoration: 'underline', fontSize: '14px' }}
-          >
-            Forgot password?
-          </button>
+        <p style={{ marginTop: '12px' }}>
+          <button type="button" onClick={() => { setIsResetMode(true); setError(''); setMessage(''); }}>Forgot password?</button>
         </p>
       )}
 
-      <p style={{ marginTop: '15px' }}>
+      <p style={{ marginTop: '12px' }}>
         {isSignUp ? 'Already have an account?' : "Don't have an account?"}{' '}
-        <button
-          onClick={() => setIsSignUp(!isSignUp)}
-          style={{ background: 'none', border: 'none', color: 'blue', cursor: 'pointer', textDecoration: 'underline' }}
-        >
-          {isSignUp ? 'Login' : 'Sign Up'}
+        <button type="button" onClick={() => { setIsSignUp(!isSignUp); setError(''); }}>
+          {isSignUp ? 'Sign In' : 'Sign Up'}
         </button>
       </p>
     </div>

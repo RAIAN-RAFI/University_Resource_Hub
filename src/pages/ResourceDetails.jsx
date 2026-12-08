@@ -1,316 +1,188 @@
-import { useEffect, useState } from 'react';
-import { useNavigate, useParams, Link } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   onSnapshot,
-  orderBy,
-  query,
-  addDoc,
-  updateDoc,
-  deleteDoc,
-  serverTimestamp,
   runTransaction,
+  serverTimestamp,
+  updateDoc,
 } from 'firebase/firestore';
-import { onAuthStateChanged } from 'firebase/auth';
-import { db, auth } from '../firebase';
-
-const CLOUD_NAME = 'bsgod5be';
-const UPLOAD_PRESET = 'resource_hub_uploads';
-const MAX_FILE_SIZE = 9 * 1024 * 1024;
+import { db } from '../firebase';
+import { useAuth } from '../context/AuthContext';
+import { canManageContent } from '../utils/roles';
+import { recordDownload, recordView, toggleContentLike } from '../utils/interactions';
+import { createNotification, logAdminAction } from '../utils/notifications';
+import BookmarkModal from '../components/BookmarkModal';
+import ReportModal from '../components/ReportModal';
+import PdfPreviewModal from '../components/PdfPreviewModal';
+import CommentSection from '../components/CommentSection';
+import ResourceCard from '../components/ResourceCard';
+import {
+  IconBookmark,
+  IconDownload,
+  IconEye,
+  IconFlag,
+  IconHeart,
+  IconShieldCheck,
+} from '../components/Icons';
 
 function ResourceDetails() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const { user, userProfile, isAdmin, isSuspended, bookmarksMap } = useAuth();
 
-  const [currentUser, setCurrentUser] = useState(auth.currentUser);
   const [resource, setResource] = useState(null);
-  const [comments, setComments] = useState([]);
-  const [commentText, setCommentText] = useState('');
-  const [commentFile, setCommentFile] = useState(null);
-  const [commentLink, setCommentLink] = useState('');
-  const [commentAttachMode, setCommentAttachMode] = useState('none');
-  const [commentUploadProgress, setCommentUploadProgress] = useState(0);
+  const [allResources, setAllResources] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [postingComment, setPostingComment] = useState(false);
-  const [commentMessage, setCommentMessage] = useState('');
-
-  const [editingCommentId, setEditingCommentId] = useState(null);
-  const [editingText, setEditingText] = useState('');
-  const [savingEdit, setSavingEdit] = useState(false);
+  const [liked, setLiked] = useState(false);
 
   const [userRating, setUserRating] = useState(0);
   const [selectedRating, setSelectedRating] = useState(0);
   const [submittingRating, setSubmittingRating] = useState(false);
   const [ratingMessage, setRatingMessage] = useState('');
 
+  const [showBookmark, setShowBookmark] = useState(false);
+  const [showReport, setShowReport] = useState(false);
+  const [showPreview, setShowPreview] = useState(false);
+  const [bookmarkCardTarget, setBookmarkCardTarget] = useState(null);
+
+  const viewRecorded = useRef(false);
+
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (user) => {
-      setCurrentUser(user);
+    const unsub = onSnapshot(doc(db, 'resources', id), (snap) => {
+      if (snap.exists()) {
+        const data = { id: snap.id, ...snap.data() };
+        setResource(data);
+        if (!viewRecorded.current) {
+          viewRecorded.current = true;
+          recordView('resources', id, user?.uid || 'anon');
+        }
+      } else {
+        setResource(null);
+      }
+      setLoading(false);
     });
-    return () => unsubscribe();
-  }, []);
 
-  useEffect(() => {
-    const loadResource = async () => {
-      try {
-        const resourceRef = doc(db, 'resources', id);
-        const resourceSnapshot = await getDoc(resourceRef);
-        if (resourceSnapshot.exists()) {
-          setResource({ id: resourceSnapshot.id, ...resourceSnapshot.data() });
-        } else {
-          setError('Resource not found.');
-        }
-      } catch (err) {
-        console.error('Error loading resource:', err);
-        setError('Could not load the resource.');
-      } finally {
-        setLoading(false);
-      }
+    const unsubAll = onSnapshot(collection(db, 'resources'), (snap) => {
+      setAllResources(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+    }, () => {});
+
+    return () => {
+      unsub();
+      unsubAll();
     };
-    loadResource();
-  }, [id]);
+  }, [id, user?.uid]);
 
   useEffect(() => {
-    const commentsRef = collection(db, 'resources', id, 'comments');
-    const commentsQuery = query(commentsRef, orderBy('createdAt', 'desc'));
+    if (!user || !id) return;
+    const unsubLike = onSnapshot(doc(db, 'resources', id, 'likes', user.uid), (snap) => {
+      setLiked(snap.exists());
+    }, () => {});
 
-    const unsubscribe = onSnapshot(
-      commentsQuery,
-      (snapshot) => {
-        const commentList = snapshot.docs.map((commentDoc) => ({
-          id: commentDoc.id,
-          ...commentDoc.data(),
-        }));
-        setComments(commentList);
-      },
-      (err) => {
-        console.error('Error loading comments:', err);
-      }
-    );
-
-    return () => unsubscribe();
-  }, [id]);
-
-  useEffect(() => {
-    const loadUserRating = async () => {
-      if (!currentUser) {
-        setUserRating(0);
-        setSelectedRating(0);
-        return;
-      }
-      try {
-        const ratingRef = doc(db, 'resources', id, 'ratings', currentUser.uid);
-        const ratingSnapshot = await getDoc(ratingRef);
-        if (ratingSnapshot.exists()) {
-          const ratingData = ratingSnapshot.data();
-          setUserRating(ratingData.rating);
-          setSelectedRating(ratingData.rating);
+    getDoc(doc(db, 'resources', id, 'ratings', user.uid))
+      .then((snap) => {
+        if (snap.exists()) {
+          setUserRating(snap.data().rating);
+          setSelectedRating(snap.data().rating);
         }
-      } catch (err) {
-        console.error('Error loading rating:', err);
-      }
-    };
-    loadUserRating();
-  }, [id, currentUser]);
+      })
+      .catch(() => {});
+
+    return () => unsubLike();
+  }, [user, id]);
+
+  const relatedList = useMemo(() => {
+    if (!resource) return [];
+    return allResources
+      .filter(
+        (r) =>
+          r.id !== resource.id &&
+          r.status !== 'removed' &&
+          r.type !== 'Request / Query' &&
+          r.department === resource.department
+      )
+      .slice(0, 3);
+  }, [allResources, resource]);
 
   const handleRatingSubmit = async () => {
-    if (!currentUser) return;
+    if (!user || isSuspended) return;
     if (selectedRating < 1 || selectedRating > 5) {
-      setRatingMessage('Please select a rating from 1 to 5.');
+      setRatingMessage('Select a rating from 1 to 5.');
       return;
     }
-
     setSubmittingRating(true);
     setRatingMessage('');
-
     try {
       const resourceRef = doc(db, 'resources', id);
-      const ratingRef = doc(db, 'resources', id, 'ratings', currentUser.uid);
-
-      await runTransaction(db, async (transaction) => {
-        const resourceSnapshot = await transaction.get(resourceRef);
-        if (!resourceSnapshot.exists()) {
-          throw new Error('Resource does not exist.');
-        }
-
-        const ratingSnapshot = await transaction.get(ratingRef);
-        const resourceData = resourceSnapshot.data();
-        const oldRatingSum = Number(resourceData.ratingSum || 0);
-        const oldRatingCount = Number(resourceData.ratingCount || 0);
-
-        let newRatingSum = oldRatingSum;
-        let newRatingCount = oldRatingCount;
-
-        if (ratingSnapshot.exists()) {
-          const oldUserRating = Number(ratingSnapshot.data().rating || 0);
-          newRatingSum = oldRatingSum - oldUserRating + selectedRating;
-        } else {
-          newRatingSum = oldRatingSum + selectedRating;
-          newRatingCount = oldRatingCount + 1;
-        }
-
-        transaction.update(resourceRef, {
-          ratingSum: newRatingSum,
-          ratingCount: newRatingCount,
-        });
-
-        transaction.set(ratingRef, {
+      const ratingRef = doc(db, 'resources', id, 'ratings', user.uid);
+      await runTransaction(db, async (tx) => {
+        const resSnap = await tx.get(resourceRef);
+        if (!resSnap.exists()) throw new Error('Resource missing');
+        const ratSnap = await tx.get(ratingRef);
+        const data = resSnap.data();
+        const oldSum = Number(data.ratingSum || 0);
+        const oldCount = Number(data.ratingCount || 0);
+        const newSum = ratSnap.exists()
+          ? oldSum - Number(ratSnap.data().rating || 0) + selectedRating
+          : oldSum + selectedRating;
+        const newCount = ratSnap.exists() ? oldCount : oldCount + 1;
+        tx.update(resourceRef, { ratingSum: newSum, ratingCount: newCount });
+        tx.set(ratingRef, {
           rating: selectedRating,
-          userId: currentUser.uid,
-          user: currentUser.displayName || currentUser.email,
+          userId: user.uid,
           updatedAt: serverTimestamp(),
         });
       });
-
       setUserRating(selectedRating);
-      setRatingMessage('Your rating has been saved!');
+      setRatingMessage('Rating saved!');
     } catch (err) {
-      console.error('Rating error:', err);
-      setRatingMessage('Could not save your rating: ' + err.message);
+      setRatingMessage('Error: ' + err.message);
     } finally {
       setSubmittingRating(false);
     }
   };
 
-  const uploadCommentFileToCloudinary = (file) => {
-    return new Promise((resolve, reject) => {
-      const formData = new FormData();
-      formData.append('file', file);
-      formData.append('upload_preset', UPLOAD_PRESET);
-
-      const xhr = new XMLHttpRequest();
-      xhr.open('POST', `https://api.cloudinary.com/v1_1/${CLOUD_NAME}/auto/upload`);
-
-      xhr.upload.onprogress = (event) => {
-        if (event.lengthComputable) {
-          setCommentUploadProgress(Math.round((event.loaded / event.total) * 100));
-        }
-      };
-
-      xhr.onload = () => {
-        if (xhr.status === 200) {
-          resolve(JSON.parse(xhr.responseText));
-        } else {
-          reject(new Error('Upload failed (' + xhr.status + '): ' + xhr.responseText));
-        }
-      };
-
-      xhr.onerror = () => reject(new Error('Network error during upload.'));
-      xhr.send(formData);
+  const handleToggleVerify = async () => {
+    if (!isAdmin || !resource) return;
+    const next = !resource.isVerified;
+    await updateDoc(doc(db, 'resources', resource.id), { isVerified: next });
+    await logAdminAction({
+      adminId: user.uid,
+      adminName: userProfile?.username || user.email,
+      action: next ? 'VERIFY_RESOURCE' : 'UNVERIFY_RESOURCE',
+      targetType: 'resources',
+      targetId: resource.id,
+      details: `${next ? 'Verified' : 'Unverified'} "${resource.title}"`,
     });
-  };
-
-  const handleCommentFileChange = (e) => {
-    const selected = e.target.files[0];
-    if (selected && selected.size > MAX_FILE_SIZE) {
-      setCommentMessage(`That file is too large (${(selected.size / 1024 / 1024).toFixed(1)}MB). Max is 9MB — try "Attach a link" instead.`);
-      setCommentFile(null);
-      e.target.value = '';
-      return;
-    }
-    setCommentMessage('');
-    setCommentFile(selected);
-  };
-
-  const handleCommentSubmit = async (e) => {
-    e.preventDefault();
-    if (!currentUser) return;
-    if (!commentText.trim()) return;
-
-    setPostingComment(true);
-    setCommentMessage('');
-    setCommentUploadProgress(0);
-
-    try {
-      let attachmentUrl = '';
-
-      if (commentAttachMode === 'file' && commentFile) {
-        const data = await uploadCommentFileToCloudinary(commentFile);
-        if (!data.secure_url) throw new Error('File upload failed.');
-        attachmentUrl = data.secure_url;
-      } else if (commentAttachMode === 'link' && commentLink.trim()) {
-        attachmentUrl = commentLink.trim();
-      }
-
-      await addDoc(collection(db, 'resources', id, 'comments'), {
-        text: commentText.trim(),
-        user: currentUser.displayName || currentUser.email,
-        userId: currentUser.uid,
-        attachmentUrl,
-        createdAt: serverTimestamp(),
+    if (next && resource.ownerId && resource.ownerId !== user.uid) {
+      await createNotification({
+        recipientId: resource.ownerId,
+        type: 'verified',
+        title: 'Resource Verified by Admin',
+        message: `"${resource.title}" is now marked Admin Verified!`,
+        link: `/resource/${resource.id}`,
       });
-
-      setCommentText('');
-      setCommentFile(null);
-      setCommentLink('');
-      setCommentAttachMode('none');
-    } catch (err) {
-      console.error('Comment error:', err);
-      setCommentMessage('Could not post your comment: ' + err.message);
-    } finally {
-      setPostingComment(false);
-      setCommentUploadProgress(0);
-    }
-  };
-
-  const startEditingComment = (comment) => {
-    setEditingCommentId(comment.id);
-    setEditingText(comment.text);
-  };
-
-  const cancelEditingComment = () => {
-    setEditingCommentId(null);
-    setEditingText('');
-  };
-
-  const saveEditedComment = async (commentId) => {
-    if (!editingText.trim()) return;
-    setSavingEdit(true);
-    try {
-      const commentRef = doc(db, 'resources', id, 'comments', commentId);
-      await updateDoc(commentRef, {
-        text: editingText.trim(),
-        editedAt: serverTimestamp(),
-      });
-      setEditingCommentId(null);
-      setEditingText('');
-    } catch (err) {
-      console.error('Error editing comment:', err);
-      alert('Could not update your comment.');
-    } finally {
-      setSavingEdit(false);
-    }
-  };
-
-  const handleDeleteComment = async (commentId) => {
-    const confirmed = window.confirm('Delete this comment?');
-    if (!confirmed) return;
-    try {
-      await deleteDoc(doc(db, 'resources', id, 'comments', commentId));
-    } catch (err) {
-      console.error('Error deleting comment:', err);
-      alert('Could not delete your comment.');
     }
   };
 
   if (loading) {
     return (
-      <div style={{ textAlign: 'center', padding: '50px' }}>
-        <h2>Loading resource...</h2>
+      <div className="page-shell">
+        <div className="modern-loading"><div className="loading-spinner"></div><p>Loading resource...</p></div>
       </div>
     );
   }
 
-  if (error || !resource) {
+  if (!resource) {
     return (
-      <div style={{ textAlign: 'center', padding: '50px' }}>
-        <h2>{error || 'Resource not found.'}</h2>
-        <button onClick={() => navigate('/')} style={{ padding: '10px 18px', marginTop: '15px', cursor: 'pointer' }}>
-          Back to Home
-        </button>
+      <div className="page-shell">
+        <div className="modern-empty">
+          <h2>Resource not found</h2>
+          <Link to="/" className="btn-primary">Return Home</Link>
+        </div>
       </div>
     );
   }
@@ -318,270 +190,199 @@ function ResourceDetails() {
   const ratingSum = Number(resource.ratingSum || 0);
   const ratingCount = Number(resource.ratingCount || 0);
   const averageRating = ratingCount > 0 ? (ratingSum / ratingCount).toFixed(1) : '0.0';
-  const isRequestPost = resource.type === 'Request / Query';
+  const isBookmarked = Boolean(bookmarksMap[resource.id]);
+  const canDelete = canManageContent(userProfile, user?.uid, resource) || isAdmin;
+  const targetUrl = resource.fileUrl || resource.externalUrl;
 
   return (
-    <div style={{ maxWidth: '900px', margin: '0 auto', padding: '40px 20px' }}>
-      <button onClick={() => navigate('/')} style={{ padding: '10px 16px', marginBottom: '25px', border: 'none', borderRadius: '8px', cursor: 'pointer' }}>
-        ← Back to Resources
-      </button>
-
-      <div style={{ background: 'white', borderRadius: '15px', padding: '30px', boxShadow: '0 4px 15px rgba(0,0,0,0.08)', border: '1px solid #e2e8f0' }}>
-        <h1 style={{ marginTop: 0, marginBottom: '25px' }}>
-          {isRequestPost && '🙋 '}{resource.title}
-        </h1>
-
-        <div style={{ lineHeight: '1.8' }}>
-          <p><strong>Faculty:</strong> {resource.faculty || 'Not specified'}</p>
-          <p><strong>Department:</strong> {resource.department || 'Not specified'}</p>
-          <p><strong>Subject:</strong> {resource.subject || 'Not specified'}</p>
-          <p><strong>Type:</strong> {resource.type || 'Resource'}</p>
-          <p>
-            <strong>Posted by:</strong>{' '}
-            {resource.ownerId ? (
-              <Link to={`/profile/${resource.ownerId}`} style={{ color: '#1e293b', fontWeight: 'bold' }}>
-                {resource.uploadedBy || 'Unknown'}
-              </Link>
-            ) : (
-              resource.uploadedBy || 'Unknown'
-            )}
-          </p>
-        </div>
-
-        {isRequestPost ? (
-          <p style={{ marginTop: '20px', padding: '12px', background: '#fef9c3', borderRadius: '8px', color: '#854d0e' }}>
-            This is a request — check the comments below, someone may have already shared what's needed. If you have it, reply below with a file or link!
-          </p>
-        ) : (
-          resource.fileUrl && (
-            <a
-              href={resource.fileUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              style={{ display: 'inline-block', marginTop: '20px', padding: '12px 20px', background: '#1e293b', color: 'white', textDecoration: 'none', borderRadius: '8px' }}
-            >
-              Open Resource
-            </a>
-          )
-        )}
+    <div className="page-shell">
+      <div className="breadcrumb-row">
+        <Link to="/">Home</Link> <span>/</span>
+        <Link to="/faculties">Faculties</Link> <span>/</span>
+        {resource.faculty && <><span>{resource.faculty}</span> <span>/</span></>}
+        {resource.department && <><span>{resource.department}</span> <span>/</span></>}
+        <span>{resource.title}</span>
       </div>
 
-      <div style={{ marginTop: '25px', background: 'white', borderRadius: '15px', padding: '30px', border: '1px solid #e2e8f0', textAlign: 'center' }}>
-        <h2>⭐ Ratings</h2>
-
-        <div style={{ fontSize: '30px', fontWeight: 'bold', marginBottom: '5px' }}>
-          {averageRating} / 5
+      <div className="details-main-card">
+        <div className="details-top-badges">
+          <span className="resource-type-badge">{resource.type || resource.resourceType || 'Resource'}</span>
+          {resource.isVerified && <span className="verified-badge"><IconShieldCheck size={13} /> Admin Verified</span>}
+          {resource.studyYearLabel && <span className="meta-chip">{resource.studyYearLabel}</span>}
+          {resource.semesterLabel && <span className="meta-chip">{resource.semesterLabel}</span>}
         </div>
 
-        <p style={{ color: '#64748b', marginTop: 0 }}>
-          {ratingCount} {ratingCount === 1 ? 'rating' : 'ratings'}
-        </p>
+        <h1>{resource.title}</h1>
+        {resource.description && <p className="details-description">{resource.description}</p>}
 
-        {currentUser ? (
-          <>
-            <div style={{ display: 'flex', justifyContent: 'center', gap: '5px', margin: '20px 0' }}>
+        <div className="details-meta-grid">
+          <div><strong>Faculty:</strong> {resource.faculty || 'Not specified'}</div>
+          <div><strong>Department:</strong> {resource.department || 'Not specified'}</div>
+          <div><strong>Academic Year:</strong> {resource.studyYearLabel || resource.studyYear || 'Not specified'}</div>
+          <div><strong>Semester:</strong> {resource.semesterLabel || resource.semesterId || 'Not specified'}</div>
+          <div><strong>Format:</strong> {resource.fileFormat || 'FILE / LINK'}</div>
+          <div>
+            <strong>Shared by:</strong>{' '}
+            {resource.ownerId ? <Link to={`/profile/${resource.ownerId}`}>{resource.uploadedBy}</Link> : resource.uploadedBy}
+          </div>
+        </div>
+
+        {Array.isArray(resource.tags) && resource.tags.length > 0 && (
+          <div className="tags-row">
+            {resource.tags.map((t) => <span key={t} className="tag-chip">#{t}</span>)}
+          </div>
+        )}
+
+        <div className="details-counters-bar">
+          <span><IconEye size={15} /> {Number(resource.viewCount || 0)} Views</span>
+          <span><IconDownload size={15} /> {Number(resource.downloadCount || 0)} Downloads</span>
+          <span><IconHeart size={15} /> {Number(resource.likeCount || 0)} Likes</span>
+          <span><IconBookmark size={15} /> {Number(resource.bookmarkCount || 0)} Favorites</span>
+          <span>★ {averageRating} ({ratingCount})</span>
+        </div>
+
+        <div className="details-actions-bar">
+          {targetUrl && (
+            <>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => {
+                  recordDownload('resources', resource, user?.uid || 'anon');
+                  window.open(targetUrl, '_blank', 'noopener,noreferrer');
+                }}
+              >
+                <IconDownload size={15} /> Download / Open
+              </button>
+              <button type="button" className="btn-ghost" onClick={() => setShowPreview(true)}>
+                <IconEye size={15} /> Preview
+              </button>
+            </>
+          )}
+
+          <button
+            type="button"
+            className={`like-pill-btn ${liked ? 'liked' : ''}`}
+            onClick={() => {
+              if (!user) return navigate('/login');
+              if (isSuspended) return;
+              toggleContentLike({
+                collectionName: 'resources',
+                itemId: resource.id,
+                userId: user.uid,
+                actorName: userProfile?.username || user.email,
+                ownerId: resource.ownerId,
+                itemTitle: resource.title,
+                link: `/resource/${resource.id}`,
+              });
+            }}
+          >
+            <IconHeart size={14} filled={liked} /> Like ({Number(resource.likeCount || 0)})
+          </button>
+
+          <button
+            type="button"
+            className={`btn-ghost ${isBookmarked ? 'btn-saved' : ''}`}
+            onClick={() => (user ? setShowBookmark(true) : navigate('/login'))}
+          >
+            <IconBookmark size={15} filled={isBookmarked} /> {isBookmarked ? 'Favorited' : 'Favorite'}
+          </button>
+
+          <button type="button" className="btn-ghost" onClick={() => (user ? setShowReport(true) : navigate('/login'))}>
+            <IconFlag size={14} /> Report
+          </button>
+
+          {isAdmin && (
+            <button type="button" className="btn-ghost" onClick={handleToggleVerify}>
+              <IconShieldCheck size={14} /> {resource.isVerified ? 'Unverify' : 'Verify Resource'}
+            </button>
+          )}
+
+          {canDelete && (
+            <button
+              type="button"
+              className="btn-danger-outline"
+              onClick={async () => {
+                if (!window.confirm('Delete this resource?')) return;
+                await deleteDoc(doc(db, 'resources', resource.id));
+                navigate('/');
+              }}
+            >
+              Delete
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* RATINGS */}
+      <div className="details-section-card">
+        <h2>⭐ Ratings ({averageRating} / 5)</h2>
+        {user ? (
+          <div className="rating-interactive">
+            <div className="stars-row">
               {[1, 2, 3, 4, 5].map((star) => (
-                <button
-                  key={star}
-                  type="button"
-                  onClick={() => setSelectedRating(star)}
-                  style={{
-                    border: 'none',
-                    background: 'transparent',
-                    fontSize: '38px',
-                    cursor: 'pointer',
-                    padding: '3px',
-                    color: star <= selectedRating ? '#f59e0b' : '#cbd5e1',
-                  }}
-                >
+                <button key={star} type="button" className={`star-btn ${star <= selectedRating ? 'lit' : ''}`} onClick={() => setSelectedRating(star)}>
                   ★
                 </button>
               ))}
             </div>
-
-            <p style={{ color: '#64748b' }}>
-              {userRating > 0 ? `Your current rating: ${userRating}/5` : 'Select a rating'}
-            </p>
-
-            <button
-              type="button"
-              onClick={handleRatingSubmit}
-              disabled={submittingRating}
-              style={{
-                padding: '12px 25px',
-                border: 'none',
-                borderRadius: '8px',
-                cursor: submittingRating ? 'not-allowed' : 'pointer',
-                background: '#1e293b',
-                color: 'white',
-                fontWeight: 'bold',
-              }}
-            >
+            <button type="button" className="btn-primary btn-sm" onClick={handleRatingSubmit} disabled={submittingRating || isSuspended}>
               {submittingRating ? 'Saving...' : userRating > 0 ? 'Update Rating' : 'Submit Rating'}
             </button>
-
-            {ratingMessage && <p style={{ marginTop: '15px', color: '#475569' }}>{ratingMessage}</p>}
-          </>
-        ) : (
-          <div style={{ marginTop: '20px' }}>
-            <p style={{ color: '#64748b', marginBottom: '15px' }}>You need an account to rate this resource.</p>
-            <button
-              onClick={() => navigate('/login')}
-              style={{ padding: '12px 25px', border: 'none', borderRadius: '8px', cursor: 'pointer', background: '#1e293b', color: 'white', fontWeight: 'bold' }}
-            >
-              Login to Rate
-            </button>
+            {ratingMessage && <span className="muted-text" style={{ marginLeft: '10px' }}>{ratingMessage}</span>}
           </div>
+        ) : (
+          <button type="button" className="btn-primary btn-sm" onClick={() => navigate('/login')}>Sign in to Rate</button>
         )}
       </div>
 
-      <div style={{ marginTop: '25px', background: 'white', borderRadius: '15px', padding: '30px', border: '1px solid #e2e8f0' }}>
-        <h2>💬 Comments</h2>
+      {/* THREADED COMMENTS */}
+      <CommentSection
+        parentCollection="resources"
+        parentId={resource.id}
+        parentOwnerId={resource.ownerId}
+        parentTitle={resource.title}
+        detailLink={`/resource/${resource.id}`}
+      />
 
-        {currentUser ? (
-          <form onSubmit={handleCommentSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '30px' }}>
-            <textarea
-              placeholder={isRequestPost ? 'Reply here — mention if you have what they need...' : 'Write a comment about this resource...'}
-              value={commentText}
-              onChange={(e) => setCommentText(e.target.value)}
-              rows="4"
-              required
-              style={{ padding: '12px', borderRadius: '8px', border: '1px solid #cbd5e1', resize: 'vertical', fontSize: '15px' }}
-            />
-
-            {isRequestPost && (
-              <>
-                <div style={{ display: 'flex', gap: '10px' }}>
-                  <button
-                    type="button"
-                    onClick={() => { setCommentAttachMode(commentAttachMode === 'file' ? 'none' : 'file'); setCommentLink(''); }}
-                    style={{ padding: '8px 14px', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '13px', fontWeight: commentAttachMode === 'file' ? 'bold' : 'normal' }}
-                  >
-                    📎 Attach a file
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => { setCommentAttachMode(commentAttachMode === 'link' ? 'none' : 'link'); setCommentFile(null); }}
-                    style={{ padding: '8px 14px', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '13px', fontWeight: commentAttachMode === 'link' ? 'bold' : 'normal' }}
-                  >
-                    🔗 Attach a link
-                  </button>
-                </div>
-
-                {commentAttachMode === 'file' && (
-                  <div>
-                    <input type="file" onChange={handleCommentFileChange} style={{ padding: '8px' }} />
-                    <p style={{ fontSize: '13px', color: '#94a3b8', marginTop: '5px' }}>Max file size: 9MB. Bigger file? Use "Attach a link" instead.</p>
-                  </div>
-                )}
-
-                {commentAttachMode === 'link' && (
-                  <input
-                    type="url"
-                    placeholder="Paste a Google Drive / external link"
-                    value={commentLink}
-                    onChange={(e) => setCommentLink(e.target.value)}
-                    style={{ padding: '10px', borderRadius: '6px', border: '1px solid #cbd5e1' }}
-                  />
-                )}
-
-                {postingComment && commentAttachMode === 'file' && commentFile && (
-                  <div style={{ background: '#e2e8f0', borderRadius: '5px', overflow: 'hidden', height: '18px' }}>
-                    <div style={{ width: `${commentUploadProgress}%`, background: '#4caf50', height: '100%', transition: 'width 0.2s', textAlign: 'center', color: 'white', fontSize: '11px', lineHeight: '18px' }}>
-                      {commentUploadProgress}%
-                    </div>
-                  </div>
-                )}
-              </>
-            )}
-
-            <button
-              type="submit"
-              disabled={postingComment}
-              style={{ padding: '12px', border: 'none', borderRadius: '8px', cursor: postingComment ? 'not-allowed' : 'pointer', fontWeight: 'bold' }}
-            >
-              {postingComment ? 'Posting...' : 'Post Comment'}
-            </button>
-
-            {commentMessage && <p style={{ color: '#b91c1c', fontSize: '14px' }}>{commentMessage}</p>}
-          </form>
-        ) : (
-          <div style={{ padding: '20px', background: '#f8fafc', borderRadius: '8px', textAlign: 'center', marginBottom: '30px' }}>
-            <p style={{ color: '#64748b', marginBottom: '15px' }}>You need an account to comment.</p>
-            <button
-              onClick={() => navigate('/login')}
-              style={{ padding: '10px 20px', border: 'none', borderRadius: '8px', cursor: 'pointer', background: '#1e293b', color: 'white', fontWeight: 'bold' }}
-            >
-              Login to Comment
-            </button>
+      {relatedList.length > 0 && (
+        <section className="hierarchy-section">
+          <h2>Related Department Resources</h2>
+          <div className="modern-resource-grid">
+            {relatedList.map((r) => (
+              <ResourceCard key={r.id} resource={r} onBookmarkClick={setBookmarkCardTarget} />
+            ))}
           </div>
-        )}
+        </section>
+      )}
 
-        {comments.length === 0 ? (
-          <p style={{ color: '#64748b' }}>No comments yet. Be the first to comment!</p>
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
-            {comments.map((comment) => {
-              const isOwner = currentUser && comment.userId === currentUser.uid;
-              const isEditing = editingCommentId === comment.id;
-
-              return (
-                <div key={comment.id} style={{ padding: '15px', borderRadius: '10px', background: '#f8fafc', border: '1px solid #e2e8f0' }}>
-                  <strong>{comment.user || 'Anonymous'}</strong>
-
-                  {isEditing ? (
-                    <div style={{ marginTop: '8px' }}>
-                      <textarea
-                        value={editingText}
-                        onChange={(e) => setEditingText(e.target.value)}
-                        rows="3"
-                        style={{ width: '100%', padding: '10px', borderRadius: '6px', border: '1px solid #cbd5e1', boxSizing: 'border-box', resize: 'vertical' }}
-                      />
-                      <div style={{ display: 'flex', gap: '10px', marginTop: '8px' }}>
-                        <button type="button" onClick={() => saveEditedComment(comment.id)} disabled={savingEdit} style={{ padding: '8px 14px', border: 'none', borderRadius: '6px', cursor: 'pointer' }}>
-                          {savingEdit ? 'Saving...' : 'Save'}
-                        </button>
-                        <button type="button" onClick={cancelEditingComment} style={{ padding: '8px 14px', border: 'none', borderRadius: '6px', cursor: 'pointer' }}>
-                          Cancel
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <>
-                      <p style={{ marginBottom: 0, marginTop: '8px' }}>
-                        {comment.text}
-                        {comment.editedAt && <span style={{ color: '#94a3b8', fontSize: '12px' }}> (edited)</span>}
-                      </p>
-
-                      {comment.attachmentUrl && (
-                        <a
-                          href={comment.attachmentUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          style={{ display: 'inline-block', marginTop: '8px', padding: '6px 12px', background: '#1e293b', color: 'white', textDecoration: 'none', borderRadius: '6px', fontSize: '13px' }}
-                        >
-                          📎 Open Attachment
-                        </a>
-                      )}
-
-                      {isOwner && (
-                        <div style={{ display: 'flex', gap: '10px', marginTop: '8px' }}>
-                          <button type="button" onClick={() => startEditingComment(comment)} style={{ padding: '6px 12px', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '13px' }}>
-                            Edit
-                          </button>
-                          <button type="button" onClick={() => handleDeleteComment(comment.id)} style={{ padding: '6px 12px', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '13px' }}>
-                            Delete
-                          </button>
-                        </div>
-                      )}
-                    </>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
+      <BookmarkModal
+        isOpen={showBookmark || Boolean(bookmarkCardTarget)}
+        onClose={() => {
+          setShowBookmark(false);
+          setBookmarkCardTarget(null);
+        }}
+        item={bookmarkCardTarget || resource}
+        contentType="academic"
+        collectionName="resources"
+      />
+      <ReportModal
+        isOpen={showReport}
+        onClose={() => setShowReport(false)}
+        targetType="academic"
+        targetId={resource.id}
+        targetTitle={resource.title}
+      />
+      <PdfPreviewModal
+        isOpen={showPreview}
+        onClose={() => setShowPreview(false)}
+        fileUrl={targetUrl}
+        title={resource.title}
+        onDownload={() => {
+          recordDownload('resources', resource, user?.uid || 'anon');
+          window.open(targetUrl, '_blank', 'noopener,noreferrer');
+        }}
+      />
     </div>
   );
 }

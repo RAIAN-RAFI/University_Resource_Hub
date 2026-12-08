@@ -1,93 +1,119 @@
-import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { db, auth } from '../firebase';
-import { collection, addDoc, query, orderBy, onSnapshot, serverTimestamp, where } from 'firebase/firestore';
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import {
+  addDoc,
+  collection,
+  onSnapshot,
+  orderBy,
+  query,
+  serverTimestamp,
+} from 'firebase/firestore';
+import { db } from '../firebase';
+import { useAuth } from '../context/AuthContext';
+import { findFaculty } from '../data/academics';
+import { validateResourceFile } from '../utils/fileValidation';
+import { formatRelativeTime } from '../utils/interactions';
+import { IconCheck, IconSearch } from '../components/Icons';
 
-const faculties = {
-  'Faculty of Science': ['Mathematics', 'Physics', 'Chemistry', 'Statistics', 'Pharmacy'],
-  'Faculty of Business Studies': ['Management Studies', 'Accounting and Information Systems', 'Marketing', 'Finance and Banking'],
-  'Faculty of Social Sciences': ['Economics', 'Public Administration', 'Anthropology', 'Mass Communication and Journalism', 'Archaeology'],
-  'Faculty of Arts and Humanities': ['English', 'Bangla'],
-  'Faculty of Engineering': ['Computer Science and Engineering', 'Information and Communication Technology'],
-  'Faculty of Law': ['Law'],
-};
+const CLOUD_NAME = 'bsgod5be';
+const UPLOAD_PRESET = 'resource_hub_uploads';
 
 function Queries() {
+  const { user, userProfile, isSuspended, facultiesList } = useAuth();
   const navigate = useNavigate();
 
   const [title, setTitle] = useState('');
-  const [faculty, setFaculty] = useState('');
-  const [department, setDepartment] = useState('');
-  const [subject, setSubject] = useState('');
+  const [description, setDescription] = useState('');
+  const [facultyName, setFacultyName] = useState('');
+  const [departmentName, setDepartmentName] = useState('');
+  const [tagsInput, setTagsInput] = useState('');
+  const [attachFile, setAttachFile] = useState(null);
   const [posting, setPosting] = useState(false);
   const [message, setMessage] = useState('');
 
-  const [queries, setQueries] = useState([]);
+  const [questions, setQuestions] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [filterTab, setFilterTab] = useState('newest');
+  const [showComposer, setShowComposer] = useState(false);
 
   useEffect(() => {
-    const q = query(
-      collection(db, 'resources'),
-      where('type', '==', 'Request / Query'),
-      orderBy('createdAt', 'desc')
-    );
-
-    const unsubscribe = onSnapshot(
-      q,
-      (snapshot) => {
-        const items = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
-        setQueries(items);
-        setLoading(false);
-      },
-      (err) => {
-        console.error('Error loading queries:', err);
-        setLoading(false);
-      }
-    );
-
-    return () => unsubscribe();
+    const q = query(collection(db, 'queries'), orderBy('createdAt', 'desc'));
+    const unsub = onSnapshot(q, (snap) => {
+      setQuestions(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      setLoading(false);
+    }, () => setLoading(false));
+    return () => unsub();
   }, []);
 
-  const handleFacultyChange = (e) => {
-    setFaculty(e.target.value);
-    setDepartment('');
+  const facultyObj = findFaculty(facultyName, facultiesList);
+  const availableDepts = facultyObj?.departments || [];
+
+  const handleFilePick = async (e) => {
+    const f = e.target.files?.[0];
+    if (!f) return setAttachFile(null);
+    const isImg = f.type?.startsWith('image/');
+    const res = await validateResourceFile(f, isImg ? 'Image' : 'PDF');
+    if (!res.valid) {
+      setMessage(res.message);
+      setAttachFile(null);
+      e.target.value = '';
+      return;
+    }
+    setMessage('');
+    setAttachFile(f);
   };
+
+  const uploadAttachment = (file) =>
+    new Promise((resolve, reject) => {
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('upload_preset', UPLOAD_PRESET);
+      fetch(`https://api.cloudinary.com/v1_1/${CLOUD_NAME}/auto/upload`, { method: 'POST', body: fd })
+        .then((r) => r.json())
+        .then((d) => (d.secure_url ? resolve(d.secure_url) : reject(new Error('Attachment upload failed'))))
+        .catch(reject);
+    });
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-
-    if (!auth.currentUser) {
-      setMessage('You must be logged in to post a query.');
+    if (!user || isSuspended) {
+      setMessage('You must be signed in with an active account to ask a question.');
       return;
     }
-    if (!title.trim() || !faculty || !department || !subject.trim()) {
-      setMessage('Please fill in all fields.');
+    if (!title.trim()) {
+      setMessage('Please enter a question title.');
       return;
     }
 
     setPosting(true);
     setMessage('');
-
     try {
-      await addDoc(collection(db, 'resources'), {
+      let attachmentUrl = '';
+      if (attachFile) attachmentUrl = await uploadAttachment(attachFile);
+
+      const tags = tagsInput.split(',').map((t) => t.trim()).filter(Boolean);
+      const ref = await addDoc(collection(db, 'queries'), {
         title: title.trim(),
-        faculty,
-        department,
-        subject: subject.trim(),
-        type: 'Request / Query',
-        fileUrl: '',
-        uploadedBy: auth.currentUser.displayName || auth.currentUser.email,
-        ownerId: auth.currentUser.uid,
+        description: description.trim(),
+        faculty: facultyName,
+        department: departmentName,
+        tags,
+        attachmentUrl,
+        askedBy: userProfile?.username || user.displayName || user.email,
+        askedById: user.uid,
+        answerCount: 0,
+        isResolved: false,
+        acceptedAnswerId: '',
         createdAt: serverTimestamp(),
-        ratingSum: 0,
-        ratingCount: 0,
       });
 
-      setMessage('Your query has been posted!');
       setTitle('');
-      setFaculty('');
-      setDepartment('');
-      setSubject('');
+      setDescription('');
+      setTagsInput('');
+      setAttachFile(null);
+      setShowComposer(false);
+      navigate(`/queries/${ref.id}`);
     } catch (err) {
       setMessage('Error: ' + err.message);
     } finally {
@@ -95,103 +121,146 @@ function Queries() {
     }
   };
 
+  const filteredQuestions = useMemo(() => {
+    const s = searchTerm.toLowerCase().trim();
+    let list = questions.filter((q) => {
+      const match =
+        !s ||
+        q.title?.toLowerCase().includes(s) ||
+        q.description?.toLowerCase().includes(s) ||
+        q.department?.toLowerCase().includes(s) ||
+        (Array.isArray(q.tags) && q.tags.some((t) => t.toLowerCase().includes(s)));
+      if (!match) return false;
+      if (filterTab === 'unanswered') return Number(q.answerCount || 0) === 0;
+      if (filterTab === 'resolved') return Boolean(q.isResolved);
+      return true;
+    });
+    if (filterTab === 'popular') {
+      list = [...list].sort((a, b) => Number(b.answerCount || 0) - Number(a.answerCount || 0));
+    }
+    return list;
+  }, [questions, searchTerm, filterTab]);
+
   return (
-    <div style={{ maxWidth: '700px', margin: '0 auto', padding: '40px 20px' }}>
-      <h1 style={{ textAlign: 'center', marginBottom: '10px' }}>🙋 Queries</h1>
-      <p style={{ textAlign: 'center', color: '#64748b', marginBottom: '30px' }}>
-        Ask the community — "Does anyone have this note or PDF?" Others can reply with a file or link.
-      </p>
-
-      {/* COMPOSER */}
-      <div style={{ background: 'white', borderRadius: '15px', padding: '25px', border: '1px solid #e2e8f0', marginBottom: '35px' }}>
-        {auth.currentUser ? (
-          <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            <input
-              type="text"
-              placeholder="What are you looking for? (e.g. 'Need DSP Chapter 4 notes')"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              style={{ padding: '12px', borderRadius: '8px', border: '1px solid #cbd5e1' }}
-            />
-
-            <select value={faculty} onChange={handleFacultyChange} style={{ padding: '12px', borderRadius: '8px', border: '1px solid #cbd5e1' }}>
-              <option value="" hidden>Select Faculty</option>
-              {Object.keys(faculties).map((facultyName) => (
-                <option key={facultyName} value={facultyName}>{facultyName}</option>
-              ))}
-            </select>
-
-            <select value={department} onChange={(e) => setDepartment(e.target.value)} disabled={!faculty} style={{ padding: '12px', borderRadius: '8px', border: '1px solid #cbd5e1' }}>
-              <option value="" hidden>{faculty ? 'Select Department' : 'Select Faculty First'}</option>
-              {faculty && faculties[faculty].map((departmentName) => (
-                <option key={departmentName} value={departmentName}>{departmentName}</option>
-              ))}
-            </select>
-
-            <input
-              type="text"
-              placeholder="Subject (e.g. Data Structures)"
-              value={subject}
-              onChange={(e) => setSubject(e.target.value)}
-              style={{ padding: '12px', borderRadius: '8px', border: '1px solid #cbd5e1' }}
-            />
-
-            <button
-              type="submit"
-              disabled={posting}
-              style={{ padding: '12px', border: 'none', borderRadius: '8px', cursor: posting ? 'not-allowed' : 'pointer', background: '#1e293b', color: 'white', fontWeight: 'bold' }}
-            >
-              {posting ? 'Posting...' : 'Post Query'}
-            </button>
-
-            {message && <p style={{ textAlign: 'center', color: '#475569' }}>{message}</p>}
-          </form>
-        ) : (
-          <div style={{ textAlign: 'center' }}>
-            <p style={{ color: '#64748b', marginBottom: '15px' }}>You need an account to post a query.</p>
-            <button
-              onClick={() => navigate('/login')}
-              style={{ padding: '10px 20px', border: 'none', borderRadius: '8px', cursor: 'pointer', background: '#1e293b', color: 'white', fontWeight: 'bold' }}
-            >
-              Login to Post a Query
-            </button>
+    <div className="page-shell">
+      <div className="page-hero-card">
+        <div className="split-card-head">
+          <div>
+            <span className="section-eyebrow">ACADEMIC Q&amp;A COMMUNITY</span>
+            <h1>Questions &amp; Answers</h1>
+            <p>Ask academic or technical questions, upvote helpful answers, and mark accepted solutions.</p>
           </div>
-        )}
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={() => (user ? setShowComposer((s) => !s) : navigate('/login'))}
+          >
+            {showComposer ? 'Close Question Form' : '+ Ask a Question'}
+          </button>
+        </div>
       </div>
 
-      {/* LIST OF QUERIES */}
-      <h2>Recent Queries ({queries.length})</h2>
+      {showComposer && user && (
+        <form onSubmit={handleSubmit} className="upload-form-card" style={{ marginBottom: '26px' }}>
+          <h3>Ask a Question</h3>
+          <label>
+            Question Title *
+            <input type="text" placeholder="e.g. How does Dijkstra's algorithm handle negative weights?" value={title} onChange={(e) => setTitle(e.target.value)} required />
+          </label>
+          <label>
+            Description / Context
+            <textarea rows={3} placeholder="Explain what you've tried or attach a reference..." value={description} onChange={(e) => setDescription(e.target.value)} />
+          </label>
 
-      {loading && <p style={{ color: '#64748b' }}>Loading queries...</p>}
+          <div className="form-grid-2">
+            <label>
+              Faculty (optional)
+              <select value={facultyName} onChange={(e) => { setFacultyName(e.target.value); setDepartmentName(''); }}>
+                <option value="">General / Any Faculty</option>
+                {facultiesList.map((f) => <option key={f.id} value={f.name}>{f.name}</option>)}
+              </select>
+            </label>
+            <label>
+              Department (optional)
+              <select value={departmentName} onChange={(e) => setDepartmentName(e.target.value)} disabled={!facultyName}>
+                <option value="">{facultyName ? 'Any Department' : 'Select Faculty First'}</option>
+                {availableDepts.map((d) => <option key={d.id} value={d.name}>{d.name}</option>)}
+              </select>
+            </label>
+          </div>
 
-      {!loading && queries.length === 0 && (
-        <p style={{ color: '#64748b' }}>No queries posted yet. Be the first to ask!</p>
+          <div className="form-grid-2">
+            <label>
+              Tags (comma-separated)
+              <input type="text" placeholder="e.g. algorithms, physics, exam" value={tagsInput} onChange={(e) => setTagsInput(e.target.value)} />
+            </label>
+            <label>
+              Supporting Image or PDF (optional)
+              <input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" onChange={handleFilePick} />
+            </label>
+          </div>
+
+          {message && <p className="alert-inline alert-error">{message}</p>}
+          <button type="submit" className="btn-primary" disabled={posting || isSuspended}>
+            {posting ? 'Posting...' : 'Publish Question'}
+          </button>
+        </form>
       )}
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
-        {queries.map((q) => (
-          <div
-            key={q.id}
-            onClick={() => navigate(`/resource/${q.id}`)}
-            style={{
-              background: 'white',
-              border: '1px solid #e2e8f0',
-              borderRadius: '12px',
-              padding: '18px 20px',
-              cursor: 'pointer',
-              boxShadow: '0 2px 8px rgba(0,0,0,0.05)',
-            }}
-          >
-            <strong>🙋 {q.title}</strong>
-            <p style={{ margin: '6px 0 0 0', color: '#64748b', fontSize: '14px' }}>
-              {q.faculty} • {q.department} • {q.subject}
-            </p>
-            <p style={{ margin: '6px 0 0 0', color: '#94a3b8', fontSize: '13px' }}>
-              Asked by {q.uploadedBy}
-            </p>
-          </div>
-        ))}
+      <div className="qa-toolbar">
+        <div className="modern-search-wrap" style={{ flex: 1 }}>
+          <IconSearch size={18} />
+          <input type="text" placeholder="Search questions or tags..." value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} />
+        </div>
+        <div className="discovery-tabs">
+          {[
+            { id: 'newest', label: 'Newest' },
+            { id: 'unanswered', label: 'Unanswered' },
+            { id: 'popular', label: 'Most Popular' },
+            { id: 'resolved', label: 'Accepted' },
+          ].map((t) => (
+            <button key={t.id} type="button" className={`discovery-tab ${filterTab === t.id ? 'active' : ''}`} onClick={() => setFilterTab(t.id)}>
+              {t.label}
+            </button>
+          ))}
+        </div>
       </div>
+
+      {loading ? (
+        <div className="modern-loading"><div className="loading-spinner"></div><p>Loading questions...</p></div>
+      ) : filteredQuestions.length === 0 ? (
+        <div className="modern-empty">
+          <h3>No questions found</h3>
+          <p>Be the first to start a discussion!</p>
+        </div>
+      ) : (
+        <div className="qa-list">
+          {filteredQuestions.map((q) => (
+            <Link key={q.id} to={`/queries/${q.id}`} className="qa-card">
+              <div className="qa-stats-col">
+                <div className={`qa-stat-box ${q.isResolved ? 'resolved' : ''}`}>
+                  <strong>{q.answerCount || 0}</strong>
+                  <span>{q.isResolved ? <><IconCheck size={12} /> Solved</> : 'answers'}</span>
+                </div>
+              </div>
+              <div className="qa-body-col">
+                <div className="resource-badge-group">
+                  {q.faculty && <span className="meta-chip">{q.faculty}</span>}
+                  {q.department && <span className="meta-chip">{q.department}</span>}
+                </div>
+                <h3>{q.title}</h3>
+                {q.description && <p className="qa-excerpt">{q.description}</p>}
+                <div className="qa-footer-row">
+                  <div className="tags-row">
+                    {Array.isArray(q.tags) && q.tags.map((t) => <span key={t} className="tag-chip">#{t}</span>)}
+                  </div>
+                  <span className="muted-text">Asked by <strong>{q.askedBy}</strong> · {formatRelativeTime(q.createdAt)}</span>
+                </div>
+              </div>
+            </Link>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
