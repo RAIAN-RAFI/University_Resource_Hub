@@ -31,27 +31,3 @@ export async function createNotification({
     console.warn('Notification write skipped:', err.message);
   }
 }
-
-export async function logAdminAction({
-  adminId,
-  adminName,
-  action,
-  targetType = '',
-  targetId = '',
-  details = '',
-}) {
-  if (!adminId) return;
-  try {
-    await addDoc(collection(db, 'adminLogs'), {
-      adminId,
-      adminName: adminName || 'Admin',
-      action,
-      targetType,
-      targetId,
-      details,
-      createdAt: serverTimestamp(),
-    });
-  } catch (err) {
-    console.warn('Admin log skipped:', err.message);
-  }
-}

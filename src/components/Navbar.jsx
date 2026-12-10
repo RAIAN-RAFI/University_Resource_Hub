@@ -3,10 +3,10 @@ import { signOut } from 'firebase/auth';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { auth } from '../firebase';
 import { useAuth } from '../context/AuthContext';
-import { IconBell, IconBookmark, IconShieldCheck } from './Icons';
+import { IconBell, IconBookmark } from './Icons';
 
 function Navbar() {
-  const { user, userProfile, isAdmin, isSuspended, unreadNotifications } = useAuth();
+  const { user, userProfile, isSuspended, unreadNotifications } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -59,8 +59,6 @@ function Navbar() {
             </NavLink>
             <NavLink to="/general-resources" className={linkClass}>GENERAL</NavLink>
             <NavLink to="/research-papers" className={linkClass}>RESEARCH LIBRARY</NavLink>
-            <NavLink to="/routines" className={linkClass}>ROUTINES</NavLink>
-            <NavLink to="/announcements" className={linkClass}>NOTICES</NavLink>
             <NavLink to="/queries" className={linkClass}>Q&amp;A</NavLink>
             <NavLink to="/leaderboard" className={linkClass}>LEADERS</NavLink>
 
@@ -73,13 +71,6 @@ function Navbar() {
                 </NavLink>
                 <NavLink to="/dashboard" className={linkClass}>DASHBOARD</NavLink>
               </>
-            )}
-
-            {isAdmin && (
-              <NavLink to="/admin" className={({ isActive }) => 'nav-link nav-admin-link' + (isActive ? ' active' : '')}>
-                <IconShieldCheck size={14} />
-                <span>ADMIN</span>
-              </NavLink>
             )}
 
             {user ? (

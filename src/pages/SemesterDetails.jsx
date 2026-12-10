@@ -26,7 +26,6 @@ function SemesterDetails() {
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState('All');
   const [sortBy, setSortBy] = useState('latest');
-  const [verifiedOnly, setVerifiedOnly] = useState(false);
   const [bookmarkTarget, setBookmarkTarget] = useState(null);
 
   useEffect(() => {
@@ -46,13 +45,12 @@ function SemesterDetails() {
       const yrMatch = r.studyYear === yearObj.id;
       const semMatch = !semObj || r.semesterId === semObj.id;
       const typeMatch = typeFilter === 'All' || r.type === typeFilter || r.resourceType === typeFilter;
-      const verMatch = !verifiedOnly || Boolean(r.isVerified);
       const searchMatch =
         !s ||
         r.title?.toLowerCase().includes(s) ||
         r.description?.toLowerCase().includes(s) ||
         (Array.isArray(r.tags) && r.tags.some((t) => t.toLowerCase().includes(s)));
-      return depMatch && yrMatch && semMatch && typeMatch && verMatch && searchMatch;
+      return depMatch && yrMatch && semMatch && typeMatch && searchMatch;
     });
 
     const sorted = [...list];
@@ -62,7 +60,7 @@ function SemesterDetails() {
     else if (sortBy === 'bookmarked') sorted.sort((a, b) => Number(b.bookmarkCount || 0) - Number(a.bookmarkCount || 0));
     else if (sortBy === 'popular') sorted.sort((a, b) => calculatePopularityScore(b) - calculatePopularityScore(a));
     return sorted;
-  }, [resources, resolved, yearObj.id, semObj, typeFilter, verifiedOnly, search, sortBy]);
+  }, [resources, resolved, yearObj.id, semObj, typeFilter, search, sortBy]);
 
   if (!resolved) {
     return (
@@ -127,11 +125,6 @@ function SemesterDetails() {
             <option value="bookmarked">Most Bookmarked</option>
             <option value="popular">Most Popular</option>
           </select>
-
-          <label className="pref-toggle" style={{ whiteSpace: 'nowrap' }}>
-            <input type="checkbox" checked={verifiedOnly} onChange={(e) => setVerifiedOnly(e.target.checked)} />
-            <span>Verified Only</span>
-          </label>
         </div>
 
         <div className="pills">

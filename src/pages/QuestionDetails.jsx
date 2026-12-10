@@ -17,13 +17,12 @@ import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import { createNotification } from '../utils/notifications';
 import { formatRelativeTime } from '../utils/interactions';
-import ReportModal from '../components/ReportModal';
-import { IconCheck, IconFlag, IconShieldCheck } from '../components/Icons';
+import { IconCheck } from '../components/Icons';
 
 function QuestionDetails() {
   const { questionId } = useParams();
   const navigate = useNavigate();
-  const { user, userProfile, role, isAdmin, isSuspended } = useAuth();
+  const { user, userProfile, role, isSuspended } = useAuth();
 
   const [question, setQuestion] = useState(null);
   const [answers, setAnswers] = useState([]);
@@ -35,7 +34,6 @@ function QuestionDetails() {
   const [submitting, setSubmitting] = useState(false);
   const [editingAnswerId, setEditingAnswerId] = useState(null);
   const [editingText, setEditingText] = useState('');
-  const [reportTarget, setReportTarget] = useState(null);
 
   useEffect(() => {
     const unsubQ = onSnapshot(doc(db, 'queries', questionId), (snap) => {
@@ -187,10 +185,7 @@ function QuestionDetails() {
             Asked by <Link to={`/profile/${question.askedById}`}><strong>{question.askedBy}</strong></Link> · {formatRelativeTime(question.createdAt)}
           </span>
           <div className="modern-card-actions">
-            <button type="button" className="btn-ghost btn-sm" onClick={() => (user ? setReportTarget({ type: 'question', id: question.id, title: question.title }) : navigate('/login'))}>
-              <IconFlag size={13} /> Report
-            </button>
-            {(isQuestionOwner || isAdmin) && (
+            {isQuestionOwner && (
               <button type="button" className="btn-danger-outline btn-sm" onClick={async () => {
                 if (!window.confirm('Delete this question?')) return;
                 await deleteDoc(doc(db, 'queries', questionId));
@@ -227,7 +222,6 @@ function QuestionDetails() {
                 <div className="answer-content">
                   <div className="answer-meta-row">
                     <Link to={`/profile/${ans.answeredById}`}><strong>{ans.answeredBy}</strong></Link>
-                    {ans.answeredByRole === 'admin' && <span className="verified-badge"><IconShieldCheck size={12} /> Admin</span>}
                     {ans.isAccepted && <span className="accepted-pill"><IconCheck size={12} /> Accepted</span>}
                     <span className="muted-text">· {formatRelativeTime(ans.createdAt)}</span>
                   </div>
@@ -254,15 +248,12 @@ function QuestionDetails() {
                         {ans.isAccepted ? 'Unmark Accepted' : '✓ Mark Accepted'}
                       </button>
                     )}
-                    <button type="button" className="btn-ghost btn-sm" onClick={() => (user ? setReportTarget({ type: 'answer', id: ans.id, title: ans.answerText.slice(0, 50) }) : navigate('/login'))}>
-                      Report
-                    </button>
                     {isAnsOwner && (
                       <button type="button" className="btn-ghost btn-sm" onClick={() => { setEditingAnswerId(ans.id); setEditingText(ans.answerText); }}>
                         Edit
                       </button>
                     )}
-                    {(isAnsOwner || isAdmin) && (
+                    {isAnsOwner && (
                       <button type="button" className="btn-danger-outline btn-sm" onClick={async () => {
                         if (!window.confirm('Delete this answer?')) return;
                         await deleteDoc(doc(db, 'queries', questionId, 'answers', ans.id));
@@ -293,13 +284,6 @@ function QuestionDetails() {
         </div>
       </div>
 
-      <ReportModal
-        isOpen={Boolean(reportTarget)}
-        onClose={() => setReportTarget(null)}
-        targetType={reportTarget?.type || 'question'}
-        targetId={reportTarget?.id || ''}
-        targetTitle={reportTarget?.title || ''}
-      />
     </div>
   );
 }

@@ -1,33 +1,29 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { collection, doc, onSnapshot, orderBy, query } from 'firebase/firestore';
+import { collection, onSnapshot, orderBy, query } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import {
   formatRelativeTime,
   recordDownload,
-  toggleContentLike,
 } from '../utils/interactions';
 import BookmarkModal from '../components/BookmarkModal';
-import ReportModal from '../components/ReportModal';
+import LikeButton from '../components/LikeButton';
 import {
   IconBookmark,
   IconDownload,
   IconEye,
-  IconFlag,
   IconHeart,
   IconMessage,
   IconSearch,
-  IconShieldCheck,
 } from '../components/Icons';
 
 function ResearchPapers() {
   const navigate = useNavigate();
-  const { user, userProfile, isSuspended, bookmarksMap, researchFieldsList } = useAuth();
+  const { user, bookmarksMap, researchFieldsList } = useAuth();
 
   const [papers, setPapers] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [likedMap, setLikedMap] = useState({});
 
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedField, setSelectedField] = useState('');
@@ -37,7 +33,6 @@ function ResearchPapers() {
   const [sortBy, setSortBy] = useState('newest');
 
   const [bookmarkTarget, setBookmarkTarget] = useState(null);
-  const [reportTarget, setReportTarget] = useState(null);
 
   useEffect(() => {
     const q = query(collection(db, 'researchPapers'), orderBy('createdAt', 'desc'));
@@ -47,16 +42,6 @@ function ResearchPapers() {
     }, () => setLoading(false));
     return () => unsub();
   }, []);
-
-  useEffect(() => {
-    if (!user || papers.length === 0) return;
-    const unsubs = papers.map((p) =>
-      onSnapshot(doc(db, 'researchPapers', p.id, 'likes', user.uid), (snap) => {
-        setLikedMap((prev) => ({ ...prev, [p.id]: snap.exists() }));
-      }, () => {})
-    );
-    return () => unsubs.forEach((u) => u());
-  }, [user, papers]);
 
   const fieldObj = researchFieldsList.find((f) => f.name === selectedField);
   const availableTopics = fieldObj?.topics || [];
@@ -86,20 +71,6 @@ function ResearchPapers() {
     return sorted;
   }, [papers, selectedField, selectedTopic, selectedYear, selectedSource, searchTerm, sortBy]);
 
-  const handleLike = async (paper) => {
-    if (!user) return navigate('/login');
-    if (isSuspended) return;
-    await toggleContentLike({
-      collectionName: 'researchPapers',
-      itemId: paper.id,
-      userId: user.uid,
-      actorName: userProfile?.username || user.email,
-      ownerId: paper.ownerId,
-      itemTitle: paper.title,
-      link: `/research-papers/${paper.id}`,
-    });
-  };
-
   return (
     <div className="page-shell">
       <div className="breadcrumb-row">
@@ -112,7 +83,7 @@ function ResearchPapers() {
             <span className="section-eyebrow">RESEARCH FIELDS → TOPICS → PAPERS</span>
             <h1>📑 Research Library</h1>
             <p>
-              Share, discover, and discuss preprints and academic papers across disciplines. Admin verification confirms metadata &amp; source (not peer review).
+              Share, discover, and discuss preprints and academic papers across disciplines.
             </p>
           </div>
           <Link to={user ? '/upload?area=research' : '/login'} className="btn-primary">
@@ -181,9 +152,7 @@ function ResearchPapers() {
       ) : (
         <div className="qa-list">
           {filtered.map((paper) => {
-            const isLiked = Boolean(likedMap[paper.id]);
             const isBookmarked = Boolean(bookmarksMap[`research_${paper.id}`]);
-            const verStatus = paper.verificationStatus || 'Unverified Submission';
 
             return (
               <article key={paper.id} className="paper-list-card">
@@ -192,9 +161,6 @@ function ResearchPapers() {
                     <span className="resource-type-badge type-book">{paper.researchField}</span>
                     {paper.researchTopic && <span className="meta-chip">{paper.researchTopic}</span>}
                     <span className="meta-chip">{paper.sourceType === 'link' ? '🔗 External Link' : '📄 PDF'}</span>
-                    <span className={`status-badge ${verStatus === 'Admin Verified' ? 'status-approved' : verStatus === 'Under Review' ? 'status-pending' : ''}`}>
-                      {verStatus === 'Admin Verified' && <IconShieldCheck size={12} />} {verStatus}
-                    </span>
                   </div>
                   {paper.publicationYear && <span className="meta-chip">{paper.publicationYear}</span>}
                 </div>
@@ -224,22 +190,18 @@ function ResearchPapers() {
                     >
                       <IconDownload size={13} /> {paper.sourceType === 'link' ? 'Open Link' : 'PDF'}
                     </button>
-                    <button type="button" className={`like-pill-btn ${isLiked ? 'liked' : ''}`} onClick={() => handleLike(paper)}>
-                      <IconHeart size={13} filled={isLiked} />
-                    </button>
+                    <LikeButton
+                      collectionName="researchPapers"
+                      item={paper}
+                      link={`/research-papers/${paper.id}`}
+                      variant="icon"
+                    />
                     <button
                       type="button"
                       className={`bookmark-icon-btn ${isBookmarked ? 'saved' : ''}`}
                       onClick={() => (user ? setBookmarkTarget(paper) : navigate('/login'))}
                     >
                       <IconBookmark size={14} filled={isBookmarked} />
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-ghost btn-sm"
-                      onClick={() => (user ? setReportTarget(paper) : navigate('/login'))}
-                    >
-                      <IconFlag size={13} />
                     </button>
                   </div>
                 </div>
@@ -255,13 +217,6 @@ function ResearchPapers() {
         item={bookmarkTarget}
         contentType="research"
         collectionName="researchPapers"
-      />
-      <ReportModal
-        isOpen={Boolean(reportTarget)}
-        onClose={() => setReportTarget(null)}
-        targetType="research"
-        targetId={reportTarget?.id || ''}
-        targetTitle={reportTarget?.title || ''}
       />
     </div>
   );

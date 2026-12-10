@@ -2,50 +2,44 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    // STUDENT-ONLY PLATFORM: every signed-in user is a student.
+    // Content can only be edited / deleted by the student who owns it.
+
     function isSignedIn() {
       return request.auth != null;
-    }
-
-    function userDoc() {
-      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
     }
 
     function isActiveAccount() {
       return isSignedIn() && (
         !exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
-        (userDoc().accountStatus != 'suspended' && userDoc().accountStatus != 'banned')
+        (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.accountStatus != 'suspended' &&
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.accountStatus != 'banned')
       );
     }
 
-    // SINGLE ADMIN SYSTEM ONLY ('admin' or 'student')
-    function isAdmin() {
-      return isActiveAccount() && (
-        request.auth.token.role == 'admin' ||
-        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && userDoc().role == 'admin')
-      );
+    // Public counters that any signed-in student's actions may change (likes, views, downloads...)
+    function onlyCounters(keys) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
     }
 
     match /users/{userId} {
       allow read: if true;
 
-      // New registrations ALWAYS receive 'student' and 'active'
       allow create: if isSignedIn()
         && request.auth.uid == userId
         && request.resource.data.role == 'student'
         && request.resource.data.accountStatus == 'active';
 
       // Users can edit their own profile EXCEPT role and accountStatus
-      allow update: if (
-        isSignedIn()
+      allow update: if isSignedIn()
         && request.auth.uid == userId
         && isActiveAccount()
         && request.resource.data.role == resource.data.role
-        && request.resource.data.accountStatus == resource.data.accountStatus
-      ) || isAdmin();
+        && request.resource.data.accountStatus == resource.data.accountStatus;
 
-      allow delete: if isAdmin();
+      allow delete: if false;
 
-      // Strictly private user bookmarks & collections
+      // Strictly private bookmarks & collections
       match /bookmarks/{bookmarkId} {
         allow read, write: if isSignedIn() && request.auth.uid == userId;
       }
@@ -54,18 +48,13 @@ service cloud.firestore {
       }
     }
 
-    function contentCollectionRules(coll) {
-      return true;
-    }
-
-    // Academic Resources (`resources`), General Resources (`generalResources`), Research Papers (`researchPapers`)
+    // ---------- Academic resources ----------
     match /resources/{itemId} {
       allow read: if true;
-      allow create: if isActiveAccount() && request.resource.data.ownerId == request.auth.uid && request.resource.data.isVerified == false;
-      allow update: if (isActiveAccount() && resource.data.ownerId == request.auth.uid && request.resource.data.isVerified == resource.data.isVerified)
-        || isAdmin()
-        || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['viewCount', 'downloadCount', 'likeCount', 'bookmarkCount', 'commentCount', 'ratingSum', 'ratingCount']);
-      allow delete: if (isActiveAccount() && resource.data.ownerId == request.auth.uid) || isAdmin();
+      allow create: if isActiveAccount() && request.resource.data.ownerId == request.auth.uid;
+      allow update: if (isActiveAccount() && resource.data.ownerId == request.auth.uid)
+        || (isActiveAccount() && onlyCounters(['viewCount', 'downloadCount', 'likeCount', 'bookmarkCount', 'commentCount', 'ratingSum', 'ratingCount']));
+      allow delete: if isActiveAccount() && resource.data.ownerId == request.auth.uid;
 
       match /likes/{uid} {
         allow read: if true;
@@ -78,8 +67,9 @@ service cloud.firestore {
       match /comments/{commentId} {
         allow read: if true;
         allow create: if isActiveAccount() && request.resource.data.userId == request.auth.uid;
-        allow update: if (isActiveAccount() && resource.data.userId == request.auth.uid) || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likeCount', 'replyCount']);
-        allow delete: if (isActiveAccount() && resource.data.userId == request.auth.uid) || isAdmin();
+        allow update: if (isActiveAccount() && resource.data.userId == request.auth.uid)
+          || (isActiveAccount() && onlyCounters(['likeCount', 'replyCount']));
+        allow delete: if isActiveAccount() && resource.data.userId == request.auth.uid;
 
         match /likes/{uid} {
           allow read: if true;
@@ -88,8 +78,9 @@ service cloud.firestore {
         match /replies/{replyId} {
           allow read: if true;
           allow create: if isActiveAccount() && request.resource.data.userId == request.auth.uid;
-          allow update: if (isActiveAccount() && resource.data.userId == request.auth.uid) || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likeCount']);
-          allow delete: if (isActiveAccount() && resource.data.userId == request.auth.uid) || isAdmin();
+          allow update: if (isActiveAccount() && resource.data.userId == request.auth.uid)
+            || (isActiveAccount() && onlyCounters(['likeCount']));
+          allow delete: if isActiveAccount() && resource.data.userId == request.auth.uid;
           match /likes/{uid} {
             allow read: if true;
             allow write: if isActiveAccount() && request.auth.uid == uid;
@@ -98,71 +89,74 @@ service cloud.firestore {
       }
     }
 
+    // ---------- General resources ----------
     match /generalResources/{itemId} {
       allow read: if true;
-      allow create: if isActiveAccount() && request.resource.data.ownerId == request.auth.uid && request.resource.data.isVerified == false;
-      allow update: if (isActiveAccount() && resource.data.ownerId == request.auth.uid && request.resource.data.isVerified == resource.data.isVerified)
-        || isAdmin()
-        || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['viewCount', 'downloadCount', 'likeCount', 'bookmarkCount', 'commentCount']);
-      allow delete: if (isActiveAccount() && resource.data.ownerId == request.auth.uid) || isAdmin();
+      allow create: if isActiveAccount() && request.resource.data.ownerId == request.auth.uid;
+      allow update: if (isActiveAccount() && resource.data.ownerId == request.auth.uid)
+        || (isActiveAccount() && onlyCounters(['viewCount', 'downloadCount', 'likeCount', 'bookmarkCount', 'commentCount']));
+      allow delete: if isActiveAccount() && resource.data.ownerId == request.auth.uid;
 
       match /likes/{uid} { allow read: if true; allow write: if isActiveAccount() && request.auth.uid == uid; }
       match /comments/{commentId} {
         allow read: if true;
         allow create: if isActiveAccount() && request.resource.data.userId == request.auth.uid;
-        allow update: if (isActiveAccount() && resource.data.userId == request.auth.uid) || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likeCount', 'replyCount']);
-        allow delete: if (isActiveAccount() && resource.data.userId == request.auth.uid) || isAdmin();
+        allow update: if (isActiveAccount() && resource.data.userId == request.auth.uid)
+          || (isActiveAccount() && onlyCounters(['likeCount', 'replyCount']));
+        allow delete: if isActiveAccount() && resource.data.userId == request.auth.uid;
         match /likes/{uid} { allow read: if true; allow write: if isActiveAccount() && request.auth.uid == uid; }
         match /replies/{replyId} {
           allow read: if true;
           allow create: if isActiveAccount() && request.resource.data.userId == request.auth.uid;
-          allow update: if (isActiveAccount() && resource.data.userId == request.auth.uid) || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likeCount']);
-          allow delete: if (isActiveAccount() && resource.data.userId == request.auth.uid) || isAdmin();
+          allow update: if (isActiveAccount() && resource.data.userId == request.auth.uid)
+            || (isActiveAccount() && onlyCounters(['likeCount']));
+          allow delete: if isActiveAccount() && resource.data.userId == request.auth.uid;
           match /likes/{uid} { allow read: if true; allow write: if isActiveAccount() && request.auth.uid == uid; }
         }
       }
     }
 
+    // ---------- Research papers ----------
     match /researchPapers/{itemId} {
       allow read: if true;
-      allow create: if isActiveAccount() && request.resource.data.ownerId == request.auth.uid && request.resource.data.verificationStatus == 'Unverified Submission';
-      allow update: if (isActiveAccount() && resource.data.ownerId == request.auth.uid && request.resource.data.verificationStatus == resource.data.verificationStatus)
-        || isAdmin()
-        || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['viewCount', 'downloadCount', 'likeCount', 'bookmarkCount', 'commentCount']);
-      allow delete: if (isActiveAccount() && resource.data.ownerId == request.auth.uid) || isAdmin();
+      allow create: if isActiveAccount() && request.resource.data.ownerId == request.auth.uid;
+      allow update: if (isActiveAccount() && resource.data.ownerId == request.auth.uid)
+        || (isActiveAccount() && onlyCounters(['viewCount', 'downloadCount', 'likeCount', 'bookmarkCount', 'commentCount']));
+      allow delete: if isActiveAccount() && resource.data.ownerId == request.auth.uid;
 
       match /likes/{uid} { allow read: if true; allow write: if isActiveAccount() && request.auth.uid == uid; }
       match /comments/{commentId} {
         allow read: if true;
         allow create: if isActiveAccount() && request.resource.data.userId == request.auth.uid;
-        allow update: if (isActiveAccount() && resource.data.userId == request.auth.uid) || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likeCount', 'replyCount']);
-        allow delete: if (isActiveAccount() && resource.data.userId == request.auth.uid) || isAdmin();
+        allow update: if (isActiveAccount() && resource.data.userId == request.auth.uid)
+          || (isActiveAccount() && onlyCounters(['likeCount', 'replyCount']));
+        allow delete: if isActiveAccount() && resource.data.userId == request.auth.uid;
         match /likes/{uid} { allow read: if true; allow write: if isActiveAccount() && request.auth.uid == uid; }
         match /replies/{replyId} {
           allow read: if true;
           allow create: if isActiveAccount() && request.resource.data.userId == request.auth.uid;
-          allow update: if (isActiveAccount() && resource.data.userId == request.auth.uid) || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likeCount']);
-          allow delete: if (isActiveAccount() && resource.data.userId == request.auth.uid) || isAdmin();
+          allow update: if (isActiveAccount() && resource.data.userId == request.auth.uid)
+            || (isActiveAccount() && onlyCounters(['likeCount']));
+          allow delete: if isActiveAccount() && resource.data.userId == request.auth.uid;
           match /likes/{uid} { allow read: if true; allow write: if isActiveAccount() && request.auth.uid == uid; }
         }
       }
     }
 
+    // ---------- Q&A ----------
     match /queries/{queryId} {
       allow read: if true;
       allow create: if isActiveAccount() && request.resource.data.askedById == request.auth.uid;
       allow update: if (isActiveAccount() && resource.data.askedById == request.auth.uid)
-        || isAdmin()
-        || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['answerCount', 'isResolved', 'acceptedAnswerId']);
-      allow delete: if (isActiveAccount() && resource.data.askedById == request.auth.uid) || isAdmin();
+        || (isActiveAccount() && onlyCounters(['answerCount', 'isResolved', 'acceptedAnswerId']));
+      allow delete: if isActiveAccount() && resource.data.askedById == request.auth.uid;
 
       match /answers/{answerId} {
         allow read: if true;
         allow create: if isActiveAccount() && request.resource.data.answeredById == request.auth.uid;
         allow update: if (isActiveAccount() && resource.data.answeredById == request.auth.uid)
-          || isAdmin()
-          || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['upvotes', 'isAccepted']);
-        allow delete: if (isActiveAccount() && resource.data.answeredById == request.auth.uid) || isAdmin();
+          || (isActiveAccount() && onlyCounters(['upvotes', 'isAccepted']));
+        allow delete: if isActiveAccount() && resource.data.answeredById == request.auth.uid;
 
         match /votes/{uid} {
           allow read: if true;
@@ -171,49 +165,10 @@ service cloud.firestore {
       }
     }
 
-    match /reports/{reportId} {
-      allow create: if isActiveAccount() && request.resource.data.reportedBy == request.auth.uid && request.resource.data.status == 'Pending';
-      allow read: if isAdmin() || (isSignedIn() && resource.data.reportedBy == request.auth.uid);
-      allow update, delete: if isAdmin();
-    }
-
+    // ---------- Notifications (likes, comments, replies, answers) ----------
     match /notifications/{notificationId} {
       allow read, update, delete: if isSignedIn() && resource.data.recipientId == request.auth.uid;
       allow create: if isActiveAccount();
-    }
-
-    match /announcements/{announcementId} {
-      allow read: if true;
-      allow create, delete: if isAdmin();
-      allow update: if isAdmin() || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['commentCount']);
-      match /comments/{commentId} {
-        allow read: if true;
-        allow create: if isActiveAccount() && request.resource.data.userId == request.auth.uid;
-        allow update: if (isActiveAccount() && resource.data.userId == request.auth.uid) || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likeCount', 'replyCount']);
-        allow delete: if (isActiveAccount() && resource.data.userId == request.auth.uid) || isAdmin();
-        match /likes/{uid} { allow read: if true; allow write: if isActiveAccount() && request.auth.uid == uid; }
-        match /replies/{replyId} {
-          allow read: if true;
-          allow create: if isActiveAccount() && request.resource.data.userId == request.auth.uid;
-          allow update: if (isActiveAccount() && resource.data.userId == request.auth.uid) || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likeCount']);
-          allow delete: if (isActiveAccount() && resource.data.userId == request.auth.uid) || isAdmin();
-          match /likes/{uid} { allow read: if true; allow write: if isActiveAccount() && request.auth.uid == uid; }
-        }
-      }
-    }
-
-    // Admin-managed configuration collections
-    match /faculties/{id} { allow read: if true; allow write: if isAdmin(); }
-    match /departments/{id} { allow read: if true; allow write: if isAdmin(); }
-    match /semesters/{id} { allow read: if true; allow write: if isAdmin(); }
-    match /generalTopics/{id} { allow read: if true; allow write: if isAdmin(); }
-    match /researchFields/{id} { allow read: if true; allow write: if isAdmin(); }
-    match /routines/{id} { allow read: if true; allow write: if isAdmin(); }
-    match /settings/{id} { allow read: if true; allow write: if isAdmin(); }
-
-    match /adminLogs/{logId} {
-      allow read, create: if isAdmin();
-      allow update, delete: if false;
     }
   }
 }

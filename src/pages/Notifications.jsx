@@ -26,8 +26,6 @@ function Notifications() {
     replies: true,
     likes: true,
     answers: true,
-    announcements: true,
-    routines: true,
     ...(userProfile?.notificationPreferences || {}),
   };
 
@@ -75,7 +73,7 @@ function Notifications() {
           <div>
             <span className="section-eyebrow">UNIVERSITY RESOURCE HUB · ALERTS</span>
             <h1>🔔 Notifications ({unreadCount} unread)</h1>
-            <p>Comments, threaded replies, likes, Q&amp;A answers, routines, and official announcements.</p>
+            <p>Comments, threaded replies, likes, and Q&amp;A answers on your content.</p>
           </div>
           {unreadCount > 0 && (
             <button type="button" className="btn-primary" onClick={markAllRead}>Mark All as Read</button>
@@ -124,8 +122,6 @@ function Notifications() {
               ['replies', 'Replies to my comments'],
               ['likes', 'Likes on my content'],
               ['answers', 'Q&A answers & acceptances'],
-              ['announcements', 'University notices'],
-              ['routines', 'New academic routines'],
             ].map(([key, label]) => (
               <label key={key} className="pref-toggle">
                 <input type="checkbox" checked={prefs[key]} onChange={() => togglePref(key)} />

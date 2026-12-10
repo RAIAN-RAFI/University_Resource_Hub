@@ -13,20 +13,17 @@ import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import { ACADEMIC_RESOURCE_TYPES, ALL_SEMESTERS, STUDY_YEARS } from '../data/academics';
 import { calculatePopularityScore, formatRelativeTime } from '../utils/interactions';
-import { logAdminAction } from '../utils/notifications';
 import ResourceCard from '../components/ResourceCard';
 import BookmarkModal from '../components/BookmarkModal';
 import { IconSearch } from '../components/Icons';
 
 function Home() {
-  const { user, userProfile, isAdmin, facultiesList, generalTopicsList } = useAuth();
+  const { user, facultiesList, generalTopicsList } = useAuth();
 
   const [academicResources, setAcademicResources] = useState([]);
   const [generalResources, setGeneralResources] = useState([]);
   const [researchPapers, setResearchPapers] = useState([]);
   const [questions, setQuestions] = useState([]);
-  const [announcements, setAnnouncements] = useState([]);
-  const [routines, setRoutines] = useState([]);
   const [loading, setLoading] = useState(true);
 
   const [searchTerm, setSearchTerm] = useState('');
@@ -57,16 +54,6 @@ function Home() {
       }, () => {}),
       onSnapshot(query(collection(db, 'queries'), orderBy('createdAt', 'desc'), limit(20)), (s) => {
         setQuestions(s.docs.map((d) => ({ id: d.id, ...d.data() })));
-      }, () => {}),
-      onSnapshot(query(collection(db, 'announcements'), orderBy('createdAt', 'desc')), (s) => {
-        setAnnouncements(
-          s.docs.map((d) => ({ id: d.id, ...d.data() })).filter((a) => (a.status || 'Published') === 'Published')
-        );
-      }, () => {}),
-      onSnapshot(query(collection(db, 'routines'), orderBy('createdAt', 'desc')), (s) => {
-        setRoutines(
-          s.docs.map((d) => ({ id: d.id, ...d.data() })).filter((r) => (r.status || 'Published') === 'Published')
-        );
       }, () => {}),
     ];
     return () => unsubs.forEach((u) => u());
@@ -146,34 +133,13 @@ function Home() {
   const handleDelete = async (resource) => {
     if (!window.confirm(`Delete "${resource.title}"?`)) return;
     await deleteDoc(doc(db, 'resources', resource.id));
-    if (isAdmin && resource.ownerId !== user?.uid) {
-      await logAdminAction({
-        adminId: user.uid,
-        adminName: userProfile?.username || user.email,
-        action: 'DELETE_ACADEMIC_RESOURCE',
-        targetType: 'resources',
-        targetId: resource.id,
-        details: `Deleted "${resource.title}"`,
-      });
-    }
   };
 
   const scrollToExplorer = () => explorerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
-  // Editorial 4-card spotlight feed (latest real notices / papers / resources)
+  // Editorial 4-card spotlight feed (latest papers / resources)
   const spotlightCards = useMemo(() => {
     const cards = [];
-    announcements.slice(0, 2).forEach((a) => {
-      cards.push({
-        id: `ann-${a.id}`,
-        tag: a.priority || 'Notice',
-        secondaryTag: a.category || 'Announcement',
-        title: a.title,
-        subtitle: a.description || a.message || '',
-        to: '/announcements',
-        tone: 'emerald',
-      });
-    });
     researchPapers.slice(0, 1).forEach((p) => {
       cards.push({
         id: `pap-${p.id}`,
@@ -197,7 +163,7 @@ function Home() {
       });
     });
     return cards.slice(0, 4);
-  }, [announcements, researchPapers, academicResources]);
+  }, [researchPapers, academicResources]);
 
   return (
     <div className="home-page">
@@ -215,7 +181,7 @@ function Home() {
           </h1>
 
           <p className="editorial-hero-sub">
-            Centralized platform for Faculty &amp; Semester academic notes, General skill topics, Research papers, Academic routines, University notices, and Student Q&amp;A.
+            Centralized platform for Faculty &amp; Semester academic notes, General skill topics, Research papers, and Student Q&amp;A.
           </p>
 
           <div className="editorial-search-bar">
@@ -248,17 +214,13 @@ function Home() {
       <section className="editorial-white-band">
         <div className="container">
           <div className="editorial-band-head">
-            <h2>Latest Highlights &amp; Notices</h2>
-            <div className="heading-actions">
-              <Link to="/announcements" className="btn-ghost btn-sm">Announcements →</Link>
-              <Link to="/routines" className="btn-ghost btn-sm">Routines →</Link>
-            </div>
+            <h2>Latest Highlights</h2>
           </div>
 
           <div className="spotlight-grid-4">
             {spotlightCards.length === 0 ? (
               <div className="modern-empty" style={{ gridColumn: '1 / -1' }}>
-                <p>No resources or notices published yet. Upload the first academic note or notice to populate this feed.</p>
+                <p>No resources published yet. Upload the first academic note to populate this feed.</p>
               </div>
             ) : (
               spotlightCards.map((c) => (
@@ -300,7 +262,6 @@ function Home() {
               <div><strong>{academicResources.length}</strong><span>Academic</span></div>
               <div><strong>{generalResources.length}</strong><span>General</span></div>
               <div><strong>{researchPapers.length}</strong><span>Research Library</span></div>
-              <div><strong>{routines.length}</strong><span>Routines</span></div>
             </div>
           </div>
 
@@ -331,7 +292,7 @@ function Home() {
               <span className="emerald-pillar-icon">📑</span>
               <div>
                 <h3>03. Research Library</h3>
-                <p>Share preprints &amp; academic papers with abstracts, authors, DOIs, keywords, PDF preview, and Admin verification.</p>
+                <p>Share preprints &amp; academic papers with abstracts, authors, DOIs, keywords, and PDF preview.</p>
                 <span className="pillar-link-label">Open Research Library →</span>
               </div>
             </Link>
@@ -383,7 +344,6 @@ function Home() {
                   <article key={p.id} className="modern-resource-card">
                     <div className="resource-card-top">
                       <span className="resource-type-badge type-book">{p.researchField}</span>
-                      <span className="meta-chip">{p.verificationStatus || 'Unverified Submission'}</span>
                     </div>
                     <h3 className="card-title"><Link to={`/research-papers/${p.id}`}>{p.title}</Link></h3>
                     <p className="muted-text">Authors: {p.authors}</p>
@@ -563,14 +523,12 @@ function Home() {
         <footer className="urh-footer">
           <div className="urh-footer-brand">
             <strong>UNIVERSITY RESOURCE HUB (URH)</strong>
-            <span>Academic Resources · General Topics · Research Papers · Routines · Notices · Q&amp;A</span>
+            <span>Academic Resources · General Topics · Research Papers · Q&amp;A</span>
           </div>
           <div className="urh-footer-links">
             <Link to="/faculties">Faculties</Link>
             <Link to="/general-resources">General</Link>
             <Link to="/research-papers">Research Library</Link>
-            <Link to="/routines">Routines</Link>
-            <Link to="/announcements">Announcements</Link>
             <Link to="/queries">Q&amp;A</Link>
           </div>
         </footer>

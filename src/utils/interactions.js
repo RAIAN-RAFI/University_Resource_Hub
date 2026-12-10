@@ -47,7 +47,8 @@ export async function toggleContentLike({
   });
 
   if (liked && ownerId && ownerId !== userId) {
-    await createNotification({
+    // Fire-and-forget: a failed notification must never break the like itself
+    createNotification({
       recipientId: ownerId,
       type: 'like',
       title: 'Someone liked your post',

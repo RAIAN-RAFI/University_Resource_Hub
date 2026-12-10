@@ -3,12 +3,11 @@ import { Link } from 'react-router-dom';
 import { collection, deleteDoc, doc, onSnapshot, query, where } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
-import { ROLE_META } from '../utils/roles';
 import ResourceCard from '../components/ResourceCard';
 import BookmarkModal from '../components/BookmarkModal';
 
 function Dashboard() {
-  const { user, userProfile, role, bookmarksMap, unreadNotifications } = useAuth();
+  const { user, userProfile, bookmarksMap, unreadNotifications } = useAuth();
 
   const [myAcademic, setMyAcademic] = useState([]);
   const [myGeneral, setMyGeneral] = useState([]);
@@ -54,7 +53,6 @@ function Dashboard() {
             <h1>{userProfile?.username || user?.displayName || 'Student'}&apos;s Dashboard</h1>
             <p>
               {userProfile?.faculty ? `${userProfile.faculty} · ${userProfile.department}` : 'Manage your academic uploads, general topics, research papers, and favorites.'}{' '}
-              <span className={`role-pill-mini ${ROLE_META[role]?.badgeClass}`}>{ROLE_META[role]?.label}</span>
             </p>
           </div>
           <div className="heading-actions">
@@ -143,7 +141,6 @@ function Dashboard() {
                 <div className="library-item-main">
                   <div className="resource-badge-group">
                     <span className="resource-type-badge type-book">{p.researchField}</span>
-                    <span className="meta-chip">{p.verificationStatus || 'Unverified Submission'}</span>
                   </div>
                   <h3><Link to={`/research-papers/${p.id}`}>{p.title}</Link></h3>
                   <p className="muted-text">{p.viewCount || 0} views · {p.downloadCount || 0} downloads · {p.likeCount || 0} likes</p>

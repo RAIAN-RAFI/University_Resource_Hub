@@ -16,28 +16,24 @@ import {
   calculatePopularityScore,
   recordDownload,
   recordView,
-  toggleContentLike,
 } from '../utils/interactions';
 import BookmarkModal from '../components/BookmarkModal';
-import ReportModal from '../components/ReportModal';
+import LikeButton from '../components/LikeButton';
 import PdfPreviewModal from '../components/PdfPreviewModal';
 import CommentSection from '../components/CommentSection';
 import {
   IconBookmark,
   IconDownload,
   IconEye,
-  IconFlag,
-  IconHeart,
   IconMessage,
   IconSearch,
-  IconShieldCheck,
 } from '../components/Icons';
 
 function GeneralResources() {
   const { topicId } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { user, userProfile, isAdmin, isSuspended, bookmarksMap, generalTopicsList } = useAuth();
+  const { user, userProfile, bookmarksMap, generalTopicsList } = useAuth();
 
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -45,11 +41,9 @@ function GeneralResources() {
   const [selectedType, setSelectedType] = useState('All');
   const [selectedDifficulty, setSelectedDifficulty] = useState('');
   const [sortBy, setSortBy] = useState('newest');
-  const [likedMap, setLikedMap] = useState({});
 
-  const [activeItem, setActiveItem] = useState(null);
+  const [selectedId, setSelectedId] = useState(null);
   const [bookmarkTarget, setBookmarkTarget] = useState(null);
-  const [reportTarget, setReportTarget] = useState(null);
   const [previewItem, setPreviewItem] = useState(null);
 
   useEffect(() => {
@@ -58,25 +52,15 @@ function GeneralResources() {
       const list = snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((x) => x.status !== 'removed');
       setItems(list);
       setLoading(false);
-
-      const openId = searchParams.get('open');
-      if (openId) {
-        const found = list.find((x) => x.id === openId);
-        if (found) setActiveItem(found);
-      }
     }, () => setLoading(false));
     return () => unsub();
-  }, [searchParams]);
+  }, []);
 
-  useEffect(() => {
-    if (!user || items.length === 0) return;
-    const unsubs = items.map((item) =>
-      onSnapshot(doc(db, 'generalResources', item.id, 'likes', user.uid), (snap) => {
-        setLikedMap((prev) => ({ ...prev, [item.id]: snap.exists() }));
-      }, () => {})
-    );
-    return () => unsubs.forEach((u) => u());
-  }, [user, items]);
+  // An item opens either by clicking it or via a link (e.g. a notification): /general-resources?open=<id>
+  const activeId = selectedId || searchParams.get('open') || null;
+
+  // Always read the open item from the live list so counts (likes, comments...) stay current
+  const activeItem = useMemo(() => items.find((x) => x.id === activeId) || null, [items, activeId]);
 
   const activeTopic = topicId
     ? generalTopicsList.find((t) => t.id === topicId || t.slug === topicId)
@@ -109,28 +93,17 @@ function GeneralResources() {
   }, [items, activeTopic, selectedType, selectedDifficulty, searchTerm, sortBy]);
 
   const handleOpenItem = (item) => {
-    setActiveItem(item);
+    setSelectedId(item.id);
     recordView('generalResources', item.id, user?.uid || 'anon');
-  };
-
-  const handleLike = async (item) => {
-    if (!user) return navigate('/login');
-    if (isSuspended) return;
-    await toggleContentLike({
-      collectionName: 'generalResources',
-      itemId: item.id,
-      userId: user.uid,
-      actorName: userProfile?.username || user.email,
-      ownerId: item.ownerId,
-      itemTitle: item.title,
-      link: `/general-resources?open=${item.id}`,
-    });
   };
 
   const handleDelete = async (item) => {
     if (!window.confirm(`Delete "${item.title}"?`)) return;
     await deleteDoc(doc(db, 'generalResources', item.id));
-    if (activeItem?.id === item.id) setActiveItem(null);
+    if (activeId === item.id) {
+      setSelectedId(null);
+      setSearchParams({});
+    }
   };
 
   return (
@@ -223,13 +196,12 @@ function GeneralResources() {
               <span className="resource-type-badge">{activeItem.resourceType}</span>
               <span className="meta-chip">{activeItem.topicName}</span>
               {activeItem.subtopic && <span className="meta-chip">{activeItem.subtopic}</span>}
-              {activeItem.isVerified && <span className="verified-badge"><IconShieldCheck size={12} /> Verified</span>}
             </div>
             <button
               type="button"
               className="btn-ghost btn-sm"
               onClick={() => {
-                setActiveItem(null);
+                setSelectedId(null);
                 setSearchParams({});
               }}
             >
@@ -258,14 +230,14 @@ function GeneralResources() {
                 </button>
               </>
             )}
-            <button type="button" className={`like-pill-btn ${likedMap[activeItem.id] ? 'liked' : ''}`} onClick={() => handleLike(activeItem)}>
-              <IconHeart size={14} filled={Boolean(likedMap[activeItem.id])} /> Like ({Number(activeItem.likeCount || 0)})
-            </button>
+            <LikeButton
+              collectionName="generalResources"
+              item={activeItem}
+              link={`/general-resources?open=${activeItem.id}`}
+              variant="full"
+            />
             <button type="button" className="btn-ghost" onClick={() => (user ? setBookmarkTarget(activeItem) : navigate('/login'))}>
               <IconBookmark size={14} filled={Boolean(bookmarksMap[`general_${activeItem.id}`])} /> Favorite
-            </button>
-            <button type="button" className="btn-ghost" onClick={() => (user ? setReportTarget(activeItem) : navigate('/login'))}>
-              <IconFlag size={14} /> Report
             </button>
           </div>
 
@@ -289,20 +261,21 @@ function GeneralResources() {
       ) : (
         <div className="modern-resource-grid">
           {filtered.map((item) => {
-            const isLiked = Boolean(likedMap[item.id]);
             const isBookmarked = Boolean(bookmarksMap[`general_${item.id}`]);
-            const canDel = canManageContent(userProfile, user?.uid, item) || isAdmin;
+            const canDel = canManageContent(userProfile, user?.uid, item);
             return (
               <article key={item.id} className="modern-resource-card">
                 <div className="resource-card-top">
                   <div className="resource-badge-group">
                     <span className="resource-type-badge">{item.resourceType}</span>
-                    {item.isVerified && <span className="verified-badge"><IconShieldCheck size={12} /> Verified</span>}
                   </div>
                   <div className="resource-card-top-right">
-                    <button type="button" className={`like-pill-btn ${isLiked ? 'liked' : ''}`} onClick={() => handleLike(item)}>
-                      <IconHeart size={13} filled={isLiked} /> {Number(item.likeCount || 0)}
-                    </button>
+                    <LikeButton
+                      collectionName="generalResources"
+                      item={item}
+                      link={`/general-resources?open=${item.id}`}
+                      variant="pill"
+                    />
                     <button
                       type="button"
                       className={`bookmark-icon-btn ${isBookmarked ? 'saved' : ''}`}
@@ -354,13 +327,6 @@ function GeneralResources() {
         item={bookmarkTarget}
         contentType="general"
         collectionName="generalResources"
-      />
-      <ReportModal
-        isOpen={Boolean(reportTarget)}
-        onClose={() => setReportTarget(null)}
-        targetType="general"
-        targetId={reportTarget?.id || ''}
-        targetTitle={reportTarget?.title || ''}
       />
       <PdfPreviewModal
         isOpen={Boolean(previewItem)}

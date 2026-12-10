@@ -94,7 +94,7 @@ function Upload() {
 
   const maxMb = Number(platformSettings?.maxFileSizeMb || 9);
   const activeTypeForValidation =
-    area === 'research' ? 'PDF' : area === 'general' ? generalType : academicType;
+    area === 'research' ? 'Research Paper' : area === 'general' ? generalType : academicType;
   const activeRule = RESOURCE_FILE_RULES[activeTypeForValidation] || RESOURCE_FILE_RULES.PDF;
   const isLinkOnly = Boolean(activeRule.linkOnly);
 
@@ -259,7 +259,7 @@ function Upload() {
 
       const tags = tagsInput.split(',').map((t) => t.trim()).filter(Boolean);
       const uploaderName = userProfile?.username || user.displayName || user.email;
-      const initialStatus = platformSettings?.requireApproval ? 'pending' : 'approved';
+      const initialStatus = 'approved';
 
       if (area === 'academic') {
         const ref = await addDoc(collection(db, 'resources'), {
@@ -286,7 +286,6 @@ function Upload() {
           uploadedBy: uploaderName,
           ownerId: user.uid,
           status: initialStatus,
-          isVerified: false,
           viewCount: 0,
           downloadCount: 0,
           likeCount: 0,
@@ -321,7 +320,6 @@ function Upload() {
           uploadedBy: uploaderName,
           ownerId: user.uid,
           status: initialStatus,
-          isVerified: false,
           viewCount: 0,
           downloadCount: 0,
           likeCount: 0,
@@ -358,7 +356,6 @@ function Upload() {
           fileSize: finalMeta?.fileSize || 0,
           uploadedBy: uploaderName,
           ownerId: user.uid,
-          verificationStatus: 'Unverified Submission',
           status: 'approved',
           viewCount: 0,
           downloadCount: 0,
@@ -666,9 +663,6 @@ function Upload() {
           {mode === 'file' && !isLinkOnly ? (
             <div className="file-dropzone">
               <input type="file" accept={activeRule.acceptAttr} onChange={handleFileChange} />
-              <p className="dropzone-hint">
-                Strict validation: If <strong>PDF</strong> is selected and an image (JPG/PNG/WEBP) is chosen, upload is blocked immediately.
-              </p>
               {file && fileMeta && (
                 <div className="file-verified-chip">
                   <IconCheck size={15} />

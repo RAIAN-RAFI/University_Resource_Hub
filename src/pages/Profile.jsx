@@ -4,7 +4,6 @@ import { collection, doc, getDoc, onSnapshot, orderBy, query, setDoc, where } fr
 import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import { validateImageFile } from '../utils/fileValidation';
-import { normalizeRole, ROLE_META } from '../utils/roles';
 import ResourceCard from '../components/ResourceCard';
 import BookmarkModal from '../components/BookmarkModal';
 
@@ -133,7 +132,6 @@ function Profile() {
   if (loading) return <div className="page-shell"><div className="modern-loading"><div className="loading-spinner"></div><p>Loading profile...</p></div></div>;
   if (notFound) return <div className="page-shell"><div className="modern-empty"><h2>Profile not found</h2><button type="button" className="btn-primary" onClick={() => navigate('/')}>Back Home</button></div></div>;
 
-  const profileRole = normalizeRole(profileData?.role);
 
   return (
     <div className="page-shell">
@@ -142,7 +140,6 @@ function Profile() {
           <img src={photoURL || 'https://placehold.co/120x120?text=URH'} alt="Profile" className="profile-avatar-lg" />
           <div>
             <div className="resource-badge-group">
-              <span className={`role-pill-mini ${ROLE_META[profileRole]?.badgeClass}`}>{ROLE_META[profileRole]?.label}</span>
               {profileData?.accountStatus === 'suspended' && <span className="status-badge status-rejected">Suspended</span>}
             </div>
             <h1>{profileData?.username || 'Student'}</h1>

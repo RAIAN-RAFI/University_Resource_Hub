@@ -1,4 +1,4 @@
-// University Resource Hub (URH) — Core Academic, General Topics, Research Fields, Routines & Announcement Constants
+// University Resource Hub (URH) — Core Academic, General Topics, Research Fields & Related Constants
 // Strictly NO course system and NO instructor system.
 
 export const STUDY_YEARS = [
@@ -116,7 +116,6 @@ export const ACADEMIC_RESOURCE_TYPES = [
   'Assignment',
   'Previous Year Question',
   'Solved Paper',
-  'Image',
   'External Link',
 ];
 
@@ -127,7 +126,6 @@ export const GENERAL_RESOURCE_TYPES = [
   'Tutorial',
   'Video Link',
   'Presentation',
-  'Image',
   'Website Link',
   'Other',
 ];
@@ -172,36 +170,8 @@ export const DEFAULT_RESEARCH_FIELDS = [
   { id: 'other', name: 'Other', topics: ['Interdisciplinary Research'] },
 ];
 
-export const ROUTINE_TYPES = [
-  'Class Routine',
-  'Midterm Routine',
-  'Final Exam Routine',
-  'Lab Exam Routine',
-  'Class Test Schedule',
-  'Other Academic Schedule',
-];
-
-export const ANNOUNCEMENT_CATEGORIES = [
-  'Important University Notice',
-  'Exam Notice',
-  'Registration Notice',
-  'Admission Announcement',
-  'Class Suspension Notice',
-  'Holiday Notice',
-  'Academic Update',
-  'Department Announcement',
-  'Faculty Announcement',
-  'Scholarship Information',
-  'Competition Notice',
-  'Seminar & Workshop',
-  'Career Opportunity',
-  'Website Maintenance',
-];
-
-export const ANNOUNCEMENT_PRIORITIES = ['Normal', 'Important', 'Urgent'];
 export const DIFFICULTY_LEVELS = ['Beginner', 'Intermediate', 'Advanced'];
 export const LANGUAGES = ['English', 'Bangla'];
-export const PAPER_VERIFICATION_STATUSES = ['Unverified Submission', 'Under Review', 'Admin Verified'];
 
 export function mergeFaculties(customFaculties = [], customDepartments = []) {
   const list = DEFAULT_FACULTIES.map((f) => ({

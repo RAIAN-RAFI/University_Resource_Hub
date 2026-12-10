@@ -1,36 +1,31 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { collection, deleteDoc, doc, onSnapshot, updateDoc } from 'firebase/firestore';
+import { collection, deleteDoc, doc, onSnapshot } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import { canManageContent } from '../utils/roles';
-import { recordDownload, recordView, toggleContentLike } from '../utils/interactions';
-import { logAdminAction } from '../utils/notifications';
+import { recordDownload, recordView } from '../utils/interactions';
 import BookmarkModal from '../components/BookmarkModal';
-import ReportModal from '../components/ReportModal';
+import LikeButton from '../components/LikeButton';
 import PdfPreviewModal from '../components/PdfPreviewModal';
 import CommentSection from '../components/CommentSection';
 import {
   IconBookmark,
   IconDownload,
   IconEye,
-  IconFlag,
   IconHeart,
-  IconShieldCheck,
 } from '../components/Icons';
 
 function ResearchPaperDetails() {
   const { paperId } = useParams();
   const navigate = useNavigate();
-  const { user, userProfile, isAdmin, isSuspended, bookmarksMap } = useAuth();
+  const { user, userProfile, bookmarksMap } = useAuth();
 
   const [paper, setPaper] = useState(null);
   const [allPapers, setAllPapers] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [liked, setLiked] = useState(false);
 
   const [showBookmark, setShowBookmark] = useState(false);
-  const [showReport, setShowReport] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
   const viewedRef = useRef(false);
 
@@ -58,14 +53,6 @@ function ResearchPaperDetails() {
       unsubAll();
     };
   }, [paperId, user?.uid]);
-
-  useEffect(() => {
-    if (!user || !paperId) return;
-    const unsub = onSnapshot(doc(db, 'researchPapers', paperId, 'likes', user.uid), (snap) => {
-      setLiked(snap.exists());
-    }, () => {});
-    return () => unsub();
-  }, [user, paperId]);
 
   const relatedPapers = useMemo(() => {
     if (!paper) return [];
@@ -99,22 +86,8 @@ function ResearchPaperDetails() {
   }
 
   const fileOrLink = paper.fileUrl || paper.externalUrl;
-  const verStatus = paper.verificationStatus || 'Unverified Submission';
   const isBookmarked = Boolean(bookmarksMap[`research_${paper.id}`]);
-  const canDelete = canManageContent(userProfile, user?.uid, paper) || isAdmin;
-
-  const handleAdminVerify = async (nextStatus) => {
-    if (!isAdmin) return;
-    await updateDoc(doc(db, 'researchPapers', paper.id), { verificationStatus: nextStatus });
-    await logAdminAction({
-      adminId: user.uid,
-      adminName: userProfile?.username || user.email,
-      action: 'VERIFY_RESEARCH_PAPER',
-      targetType: 'researchPapers',
-      targetId: paper.id,
-      details: `Set "${paper.title}" verification to ${nextStatus}`,
-    });
-  };
+  const canDelete = canManageContent(userProfile, user?.uid, paper);
 
   return (
     <div className="page-shell">
@@ -128,9 +101,6 @@ function ResearchPaperDetails() {
         <div className="details-top-badges">
           <span className="resource-type-badge type-book">{paper.researchField}</span>
           {paper.researchTopic && <span className="meta-chip">{paper.researchTopic}</span>}
-          <span className={`status-badge ${verStatus === 'Admin Verified' ? 'status-approved' : verStatus === 'Under Review' ? 'status-pending' : ''}`}>
-            {verStatus === 'Admin Verified' && <IconShieldCheck size={12} />} {verStatus}
-          </span>
         </div>
 
         <h1>{paper.title}</h1>
@@ -193,25 +163,12 @@ function ResearchPaperDetails() {
             </>
           )}
 
-          <button
-            type="button"
-            className={`like-pill-btn ${liked ? 'liked' : ''}`}
-            onClick={() => {
-              if (!user) return navigate('/login');
-              if (isSuspended) return;
-              toggleContentLike({
-                collectionName: 'researchPapers',
-                itemId: paper.id,
-                userId: user.uid,
-                actorName: userProfile?.username || user.email,
-                ownerId: paper.ownerId,
-                itemTitle: paper.title,
-                link: `/research-papers/${paper.id}`,
-              });
-            }}
-          >
-            <IconHeart size={14} filled={liked} /> Like ({Number(paper.likeCount || 0)})
-          </button>
+          <LikeButton
+            collectionName="researchPapers"
+            item={paper}
+            link={`/research-papers/${paper.id}`}
+            variant="full"
+          />
 
           <button
             type="button"
@@ -220,27 +177,6 @@ function ResearchPaperDetails() {
           >
             <IconBookmark size={15} filled={isBookmarked} /> {isBookmarked ? 'Favorited' : 'Add to Favorites'}
           </button>
-
-          <button
-            type="button"
-            className="btn-ghost"
-            onClick={() => (user ? setShowReport(true) : navigate('/login'))}
-          >
-            <IconFlag size={14} /> Report
-          </button>
-
-          {isAdmin && (
-            <select
-              value={verStatus}
-              onChange={(e) => handleAdminVerify(e.target.value)}
-              className="compact-select"
-              aria-label="Admin verification status"
-            >
-              <option value="Unverified Submission">Unverified Submission</option>
-              <option value="Under Review">Under Review</option>
-              <option value="Admin Verified">Admin Verified</option>
-            </select>
-          )}
 
           {canDelete && (
             <button
@@ -288,13 +224,6 @@ function ResearchPaperDetails() {
         item={paper}
         contentType="research"
         collectionName="researchPapers"
-      />
-      <ReportModal
-        isOpen={showReport}
-        onClose={() => setShowReport(false)}
-        targetType="research"
-        targetId={paper.id}
-        targetTitle={paper.title}
       />
       <PdfPreviewModal
         isOpen={showPreview}

@@ -10,13 +10,23 @@ import {
   where,
 } from 'firebase/firestore';
 import { auth, db } from '../firebase';
-import { isAdminRole, normalizeRole, ROLES } from '../utils/roles';
+import { normalizeRole, ROLES } from '../utils/roles';
 import {
   mergeFaculties,
   mergeGeneralTopics,
   mergeResearchFields,
 } from '../data/academics';
 import { DEFAULT_MAX_FILE_SIZE_MB } from '../utils/fileValidation';
+
+// Static catalogs of faculties, general topics and research fields
+const FACULTIES_LIST = mergeFaculties([], []);
+const GENERAL_TOPICS_LIST = mergeGeneralTopics([]);
+const RESEARCH_FIELDS_LIST = mergeResearchFields([]);
+const PLATFORM_SETTINGS = {
+  maxFileSizeMb: DEFAULT_MAX_FILE_SIZE_MB,
+  requireApproval: false,
+  allowRegistrations: true,
+};
 
 const AuthContext = createContext(null);
 
@@ -26,17 +36,6 @@ export function AuthProvider({ children }) {
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [bookmarksMap, setBookmarksMap] = useState({});
   const [unreadNotifications, setUnreadNotifications] = useState(0);
-
-  // Configurable catalog collections managed by Admin
-  const [customFaculties, setCustomFaculties] = useState([]);
-  const [customDepartments, setCustomDepartments] = useState([]);
-  const [customTopics, setCustomTopics] = useState([]);
-  const [customFields, setCustomFields] = useState([]);
-  const [platformSettings, setPlatformSettings] = useState({
-    maxFileSizeMb: DEFAULT_MAX_FILE_SIZE_MB,
-    requireApproval: false,
-    allowRegistrations: true,
-  });
 
   useEffect(() => {
     const unsubAuth = onAuthStateChanged(auth, (currentUser) => {
@@ -49,31 +48,8 @@ export function AuthProvider({ children }) {
       }
     });
 
-    const unsubFac = onSnapshot(collection(db, 'faculties'), (s) => {
-      setCustomFaculties(s.docs.map((d) => ({ id: d.id, ...d.data() })));
-    }, () => {});
-    const unsubDept = onSnapshot(collection(db, 'departments'), (s) => {
-      setCustomDepartments(s.docs.map((d) => ({ id: d.id, ...d.data() })));
-    }, () => {});
-    const unsubTopics = onSnapshot(collection(db, 'generalTopics'), (s) => {
-      setCustomTopics(s.docs.map((d) => ({ id: d.id, ...d.data() })));
-    }, () => {});
-    const unsubFields = onSnapshot(collection(db, 'researchFields'), (s) => {
-      setCustomFields(s.docs.map((d) => ({ id: d.id, ...d.data() })));
-    }, () => {});
-    const unsubSettings = onSnapshot(doc(db, 'settings', 'platform'), (s) => {
-      if (s.exists()) {
-        setPlatformSettings((prev) => ({ ...prev, ...s.data() }));
-      }
-    }, () => {});
-
     return () => {
       unsubAuth();
-      unsubFac();
-      unsubDept();
-      unsubTopics();
-      unsubFields();
-      unsubSettings();
     };
   }, []);
 
@@ -156,11 +132,6 @@ export function AuthProvider({ children }) {
   const isSuspended =
     userProfile?.accountStatus === 'suspended' ||
     userProfile?.accountStatus === 'banned';
-  const isAdmin = isAdminRole(userProfile);
-
-  const facultiesList = mergeFaculties(customFaculties, customDepartments);
-  const generalTopicsList = mergeGeneralTopics(customTopics);
-  const researchFieldsList = mergeResearchFields(customFields);
 
   return (
     <AuthContext.Provider
@@ -169,14 +140,13 @@ export function AuthProvider({ children }) {
         userProfile,
         checkingAuth,
         role,
-        isAdmin,
         isSuspended,
         bookmarksMap,
         unreadNotifications,
-        facultiesList,
-        generalTopicsList,
-        researchFieldsList,
-        platformSettings,
+        facultiesList: FACULTIES_LIST,
+        generalTopicsList: GENERAL_TOPICS_LIST,
+        researchFieldsList: RESEARCH_FIELDS_LIST,
+        platformSettings: PLATFORM_SETTINGS,
       }}
     >
       {children}

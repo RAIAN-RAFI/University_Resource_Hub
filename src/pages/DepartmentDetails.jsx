@@ -64,7 +64,6 @@ function DepartmentDetails() {
         <p>{department.description}</p>
         <div className="hero-quick-links">
           <span className="quick-chip">📚 {deptResources.length} Academic Resources</span>
-          <Link to="/routines" className="quick-chip">📅 Department Routines</Link>
           <Link to="/upload" className="quick-chip quick-chip-primary">+ Upload for {department.shortName || department.name}</Link>
         </div>
       </div>

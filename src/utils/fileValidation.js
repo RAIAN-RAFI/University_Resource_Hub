@@ -1,139 +1,55 @@
-// Strict file validation engine for Academic Resources, General Resources, Research Papers & Routines
+// Strict file validation engine for Academic Resources, General Resources, Research Papers
 
 export const DEFAULT_MAX_FILE_SIZE_MB = 9;
 
+// Resource uploads accept ONLY PDF, PPTX and DOCX.
+const PDF_ONLY_RULE = {
+  extensions: ['.pdf'],
+  mimeTypes: ['application/pdf'],
+  acceptAttr: '.pdf,application/pdf',
+  description: 'PDF (.pdf) only',
+};
+
+const DOCUMENT_RULE = {
+  extensions: ['.pdf', '.pptx', '.docx'],
+  mimeTypes: [
+    'application/pdf',
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  ],
+  acceptAttr:
+    '.pdf,.pptx,.docx,application/pdf,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  description: 'PDF, PPTX, and DOCX (.pdf, .pptx, .docx)',
+};
+
+const LINK_ONLY = (description) => ({ extensions: [], mimeTypes: [], acceptAttr: '', description, linkOnly: true });
+
 export const RESOURCE_FILE_RULES = {
-  PDF: {
-    extensions: ['.pdf'],
-    mimeTypes: ['application/pdf'],
-    acceptAttr: '.pdf,application/pdf',
-    description: 'PDF (.pdf) only',
-  },
-  Book: {
-    extensions: ['.pdf'],
-    mimeTypes: ['application/pdf'],
-    acceptAttr: '.pdf,application/pdf',
-    description: 'PDF book (.pdf) only',
-  },
-  Note: {
-    extensions: ['.pdf', '.doc', '.docx'],
-    mimeTypes: [
-      'application/pdf',
-      'application/msword',
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    ],
-    acceptAttr: '.pdf,.doc,.docx',
-    description: 'PDF or Word documents (.pdf, .doc, .docx)',
-  },
-  Document: {
-    extensions: ['.pdf', '.doc', '.docx'],
-    mimeTypes: [
-      'application/pdf',
-      'application/msword',
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    ],
-    acceptAttr: '.pdf,.doc,.docx',
-    description: 'DOC, DOCX, or PDF (.doc, .docx, .pdf)',
-  },
-  Slide: {
-    extensions: ['.pdf', '.ppt', '.pptx'],
-    mimeTypes: [
-      'application/pdf',
-      'application/vnd.ms-powerpoint',
-      'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-    ],
-    acceptAttr: '.pdf,.ppt,.pptx',
-    description: 'PPT, PPTX, or PDF (.ppt, .pptx, .pdf)',
-  },
-  Presentation: {
-    extensions: ['.pdf', '.ppt', '.pptx'],
-    mimeTypes: [
-      'application/pdf',
-      'application/vnd.ms-powerpoint',
-      'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-    ],
-    acceptAttr: '.pdf,.ppt,.pptx',
-    description: 'PPT, PPTX, or PDF (.ppt, .pptx, .pdf)',
-  },
-  'Lab Report': {
-    extensions: ['.pdf', '.doc', '.docx'],
-    mimeTypes: [
-      'application/pdf',
-      'application/msword',
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    ],
-    acceptAttr: '.pdf,.doc,.docx',
-    description: 'PDF or Word documents (.pdf, .doc, .docx)',
-  },
-  Assignment: {
-    extensions: ['.pdf', '.doc', '.docx'],
-    mimeTypes: [
-      'application/pdf',
-      'application/msword',
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    ],
-    acceptAttr: '.pdf,.doc,.docx',
-    description: 'PDF or Word documents (.pdf, .doc, .docx)',
-  },
-  'Previous Year Question': {
-    extensions: ['.pdf', '.doc', '.docx', '.jpg', '.jpeg', '.png', '.webp'],
-    mimeTypes: [
-      'application/pdf',
-      'application/msword',
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      'image/jpeg',
-      'image/png',
-      'image/webp',
-    ],
-    acceptAttr: '.pdf,.doc,.docx,.jpg,.jpeg,.png,.webp',
-    description: 'PDF, Word, or clear question paper images',
-  },
-  'Solved Paper': {
-    extensions: ['.pdf', '.doc', '.docx'],
-    mimeTypes: [
-      'application/pdf',
-      'application/msword',
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    ],
-    acceptAttr: '.pdf,.doc,.docx',
-    description: 'PDF or Word documents (.pdf, .doc, .docx)',
-  },
-  Tutorial: {
-    extensions: ['.pdf', '.doc', '.docx', '.ppt', '.pptx'],
-    mimeTypes: [
-      'application/pdf',
-      'application/msword',
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      'application/vnd.ms-powerpoint',
-      'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-    ],
-    acceptAttr: '.pdf,.doc,.docx,.ppt,.pptx',
-    description: 'PDF, Word, or Slides (.pdf, .doc, .docx, .ppt, .pptx)',
-  },
+  PDF: DOCUMENT_RULE,
+  Book: DOCUMENT_RULE,
+  // Research papers stay PDF-only
+  'Research Paper': PDF_ONLY_RULE,
+  Note: DOCUMENT_RULE,
+  Document: DOCUMENT_RULE,
+  Slide: DOCUMENT_RULE,
+  Presentation: DOCUMENT_RULE,
+  'Lab Report': DOCUMENT_RULE,
+  Assignment: DOCUMENT_RULE,
+  'Previous Year Question': DOCUMENT_RULE,
+  'Solved Paper': DOCUMENT_RULE,
+  Tutorial: DOCUMENT_RULE,
+  Other: DOCUMENT_RULE,
+  // Images are NOT a resource-upload type. This rule is only used for small
+  // image attachments (profile picture, query/announcement attachments).
   Image: {
     extensions: ['.jpg', '.jpeg', '.png', '.webp'],
     mimeTypes: ['image/jpeg', 'image/png', 'image/webp'],
     acceptAttr: '.jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp',
     description: 'Images (.jpg, .jpeg, .png, .webp) only',
   },
-  'External Link': { extensions: [], mimeTypes: [], acceptAttr: '', description: 'Valid URL only', linkOnly: true },
-  'Video Link': { extensions: [], mimeTypes: [], acceptAttr: '', description: 'Valid Video URL only', linkOnly: true },
-  'Website Link': { extensions: [], mimeTypes: [], acceptAttr: '', description: 'Valid Website URL only', linkOnly: true },
-  Other: {
-    extensions: ['.pdf', '.doc', '.docx', '.ppt', '.pptx', '.jpg', '.jpeg', '.png', '.webp'],
-    mimeTypes: [
-      'application/pdf',
-      'application/msword',
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      'application/vnd.ms-powerpoint',
-      'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-      'image/jpeg',
-      'image/png',
-      'image/webp',
-    ],
-    acceptAttr: '.pdf,.doc,.docx,.ppt,.pptx,.jpg,.jpeg,.png,.webp',
-    description: 'PDF, Word, Slides, or Image',
-  },
+  'External Link': LINK_ONLY('Valid URL only'),
+  'Video Link': LINK_ONLY('Valid Video URL only'),
+  'Website Link': LINK_ONLY('Valid Website URL only'),
 };
 
 export function getExtension(filename = '') {
@@ -149,6 +65,8 @@ function getShortDetectedLabel(file) {
   if (mime.includes('webp') || ext === '.webp') return 'WEBP';
   if (mime.startsWith('image/')) return ext ? ext.replace('.', '').toUpperCase() : 'image';
   if (mime === 'application/pdf' || ext === '.pdf') return 'PDF';
+  if (ext === '.doc') return 'DOC (old Word format)';
+  if (ext === '.ppt') return 'PPT (old PowerPoint format)';
   if (ext) return ext.replace('.', '').toUpperCase();
   return 'unsupported file';
 }
@@ -208,7 +126,7 @@ export async function validateResourceFile(file, resourceType, maxMb = DEFAULT_M
   const mimeValid = !mime || rule.mimeTypes.includes(mime);
 
   if (!extValid || !mimeValid) {
-    if (resourceType === 'PDF' || resourceType === 'Book') {
+    if (resourceType === 'Research Paper') {
       return {
         valid: false,
         title: 'File type mismatch',

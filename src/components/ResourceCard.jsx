@@ -1,45 +1,19 @@
-import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { doc, onSnapshot } from 'firebase/firestore';
-import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import { canManageContent } from '../utils/roles';
-import { getAverageRating, toggleContentLike } from '../utils/interactions';
-import { IconBookmark, IconDownload, IconEye, IconHeart, IconMessage, IconShieldCheck } from './Icons';
+import { getAverageRating } from '../utils/interactions';
+import LikeButton from './LikeButton';
+import { IconBookmark, IconDownload, IconEye, IconMessage } from './Icons';
 
 function ResourceCard({ resource, onDelete, onBookmarkClick }) {
   const navigate = useNavigate();
-  const { user, userProfile, isSuspended, bookmarksMap } = useAuth();
-  const [liked, setLiked] = useState(false);
-
-  useEffect(() => {
-    if (!user || !resource?.id) return;
-    const unsub = onSnapshot(doc(db, 'resources', resource.id, 'likes', user.uid), (snap) => {
-      setLiked(snap.exists());
-    }, () => {});
-    return () => unsub();
-  }, [user, resource?.id]);
+  const { user, userProfile, bookmarksMap } = useAuth();
 
   const ratingCount = Number(resource.ratingCount || 0);
   const avgRating = ratingCount > 0 ? getAverageRating(resource).toFixed(1) : null;
   const uploaderName = resource.uploadedBy || 'Student';
   const isBookmarked = Boolean(bookmarksMap[resource.id]);
   const canDelete = canManageContent(userProfile, user?.uid, resource);
-
-  const handleLikePress = async (e) => {
-    e.stopPropagation();
-    if (!user) return navigate('/login');
-    if (isSuspended) return;
-    await toggleContentLike({
-      collectionName: 'resources',
-      itemId: resource.id,
-      userId: user.uid,
-      actorName: userProfile?.username || user.displayName || user.email,
-      ownerId: resource.ownerId,
-      itemTitle: resource.title,
-      link: `/resource/${resource.id}`,
-    });
-  };
 
   const handleBookmarkPress = (e) => {
     e.stopPropagation();
@@ -52,23 +26,17 @@ function ResourceCard({ resource, onDelete, onBookmarkClick }) {
       <div className="resource-card-top">
         <div className="resource-badge-group">
           <span className="resource-type-badge">{resource.type || resource.resourceType || 'Resource'}</span>
-          {resource.isVerified && (
-            <span className="verified-badge" title="Admin Verified">
-              <IconShieldCheck size={12} /> Verified
-            </span>
-          )}
         </div>
 
         <div className="resource-card-top-right">
           {avgRating && <span className="resource-rating">★ {avgRating}</span>}
-          <button
-            type="button"
-            className={`like-pill-btn ${liked ? 'liked' : ''}`}
-            onClick={handleLikePress}
-            title="Like resource"
-          >
-            <IconHeart size={13} filled={liked} /> {Number(resource.likeCount || 0)}
-          </button>
+          <LikeButton
+            collectionName="resources"
+            item={resource}
+            link={`/resource/${resource.id}`}
+            variant="pill"
+            stopPropagation
+          />
           <button
             type="button"
             className={`bookmark-icon-btn ${isBookmarked ? 'saved' : ''}`}

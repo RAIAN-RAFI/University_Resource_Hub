@@ -8,36 +8,31 @@ import {
   onSnapshot,
   runTransaction,
   serverTimestamp,
-  updateDoc,
 } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import { canManageContent } from '../utils/roles';
-import { recordDownload, recordView, toggleContentLike } from '../utils/interactions';
-import { createNotification, logAdminAction } from '../utils/notifications';
+import { recordDownload, recordView } from '../utils/interactions';
 import BookmarkModal from '../components/BookmarkModal';
-import ReportModal from '../components/ReportModal';
 import PdfPreviewModal from '../components/PdfPreviewModal';
 import CommentSection from '../components/CommentSection';
 import ResourceCard from '../components/ResourceCard';
+import LikeButton from '../components/LikeButton';
 import {
   IconBookmark,
   IconDownload,
   IconEye,
-  IconFlag,
   IconHeart,
-  IconShieldCheck,
 } from '../components/Icons';
 
 function ResourceDetails() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { user, userProfile, isAdmin, isSuspended, bookmarksMap } = useAuth();
+  const { user, userProfile, isSuspended, bookmarksMap } = useAuth();
 
   const [resource, setResource] = useState(null);
   const [allResources, setAllResources] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [liked, setLiked] = useState(false);
 
   const [userRating, setUserRating] = useState(0);
   const [selectedRating, setSelectedRating] = useState(0);
@@ -45,7 +40,6 @@ function ResourceDetails() {
   const [ratingMessage, setRatingMessage] = useState('');
 
   const [showBookmark, setShowBookmark] = useState(false);
-  const [showReport, setShowReport] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
   const [bookmarkCardTarget, setBookmarkCardTarget] = useState(null);
 
@@ -78,10 +72,6 @@ function ResourceDetails() {
 
   useEffect(() => {
     if (!user || !id) return;
-    const unsubLike = onSnapshot(doc(db, 'resources', id, 'likes', user.uid), (snap) => {
-      setLiked(snap.exists());
-    }, () => {});
-
     getDoc(doc(db, 'resources', id, 'ratings', user.uid))
       .then((snap) => {
         if (snap.exists()) {
@@ -91,7 +81,6 @@ function ResourceDetails() {
       })
       .catch(() => {});
 
-    return () => unsubLike();
   }, [user, id]);
 
   const relatedList = useMemo(() => {
@@ -145,29 +134,6 @@ function ResourceDetails() {
     }
   };
 
-  const handleToggleVerify = async () => {
-    if (!isAdmin || !resource) return;
-    const next = !resource.isVerified;
-    await updateDoc(doc(db, 'resources', resource.id), { isVerified: next });
-    await logAdminAction({
-      adminId: user.uid,
-      adminName: userProfile?.username || user.email,
-      action: next ? 'VERIFY_RESOURCE' : 'UNVERIFY_RESOURCE',
-      targetType: 'resources',
-      targetId: resource.id,
-      details: `${next ? 'Verified' : 'Unverified'} "${resource.title}"`,
-    });
-    if (next && resource.ownerId && resource.ownerId !== user.uid) {
-      await createNotification({
-        recipientId: resource.ownerId,
-        type: 'verified',
-        title: 'Resource Verified by Admin',
-        message: `"${resource.title}" is now marked Admin Verified!`,
-        link: `/resource/${resource.id}`,
-      });
-    }
-  };
-
   if (loading) {
     return (
       <div className="page-shell">
@@ -191,7 +157,7 @@ function ResourceDetails() {
   const ratingCount = Number(resource.ratingCount || 0);
   const averageRating = ratingCount > 0 ? (ratingSum / ratingCount).toFixed(1) : '0.0';
   const isBookmarked = Boolean(bookmarksMap[resource.id]);
-  const canDelete = canManageContent(userProfile, user?.uid, resource) || isAdmin;
+  const canDelete = canManageContent(userProfile, user?.uid, resource);
   const targetUrl = resource.fileUrl || resource.externalUrl;
 
   return (
@@ -207,8 +173,7 @@ function ResourceDetails() {
       <div className="details-main-card">
         <div className="details-top-badges">
           <span className="resource-type-badge">{resource.type || resource.resourceType || 'Resource'}</span>
-          {resource.isVerified && <span className="verified-badge"><IconShieldCheck size={13} /> Admin Verified</span>}
-          {resource.studyYearLabel && <span className="meta-chip">{resource.studyYearLabel}</span>}
+                    {resource.studyYearLabel && <span className="meta-chip">{resource.studyYearLabel}</span>}
           {resource.semesterLabel && <span className="meta-chip">{resource.semesterLabel}</span>}
         </div>
 
@@ -260,25 +225,12 @@ function ResourceDetails() {
             </>
           )}
 
-          <button
-            type="button"
-            className={`like-pill-btn ${liked ? 'liked' : ''}`}
-            onClick={() => {
-              if (!user) return navigate('/login');
-              if (isSuspended) return;
-              toggleContentLike({
-                collectionName: 'resources',
-                itemId: resource.id,
-                userId: user.uid,
-                actorName: userProfile?.username || user.email,
-                ownerId: resource.ownerId,
-                itemTitle: resource.title,
-                link: `/resource/${resource.id}`,
-              });
-            }}
-          >
-            <IconHeart size={14} filled={liked} /> Like ({Number(resource.likeCount || 0)})
-          </button>
+          <LikeButton
+            collectionName="resources"
+            item={resource}
+            link={`/resource/${resource.id}`}
+            variant="full"
+          />
 
           <button
             type="button"
@@ -287,16 +239,6 @@ function ResourceDetails() {
           >
             <IconBookmark size={15} filled={isBookmarked} /> {isBookmarked ? 'Favorited' : 'Favorite'}
           </button>
-
-          <button type="button" className="btn-ghost" onClick={() => (user ? setShowReport(true) : navigate('/login'))}>
-            <IconFlag size={14} /> Report
-          </button>
-
-          {isAdmin && (
-            <button type="button" className="btn-ghost" onClick={handleToggleVerify}>
-              <IconShieldCheck size={14} /> {resource.isVerified ? 'Unverify' : 'Verify Resource'}
-            </button>
-          )}
 
           {canDelete && (
             <button
@@ -365,13 +307,6 @@ function ResourceDetails() {
         item={bookmarkCardTarget || resource}
         contentType="academic"
         collectionName="resources"
-      />
-      <ReportModal
-        isOpen={showReport}
-        onClose={() => setShowReport(false)}
-        targetType="academic"
-        targetId={resource.id}
-        targetTitle={resource.title}
       />
       <PdfPreviewModal
         isOpen={showPreview}

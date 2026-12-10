@@ -18,13 +18,12 @@ import { useAuth } from '../context/AuthContext';
 import { canManageContent } from '../utils/roles';
 import { createNotification } from '../utils/notifications';
 import { formatRelativeTime } from '../utils/interactions';
-import ReportModal from './ReportModal';
-import { IconFlag, IconHeart, IconMessage } from './Icons';
+import { IconHeart, IconMessage } from './Icons';
 
 /**
- * Reusable Comments + 1-Level Threaded Replies + Comment/Reply Likes + Reporting
+ * Reusable Comments + 1-Level Threaded Replies + Comment/Reply Likes
  * Works across Academic Resources (`resources`), General Resources (`generalResources`),
- * Research Papers (`researchPapers`), and Announcements (`announcements`).
+ * and Research Papers (`researchPapers`).
  */
 function CommentSection({
   parentCollection,
@@ -33,7 +32,7 @@ function CommentSection({
   parentTitle = '',
   detailLink = '/',
 }) {
-  const { user, userProfile, isAdmin, isSuspended } = useAuth();
+  const { user, userProfile, isSuspended } = useAuth();
   const navigate = useNavigate();
 
   const [comments, setComments] = useState([]);
@@ -48,8 +47,8 @@ function CommentSection({
   const [expandedReplies, setExpandedReplies] = useState({});
   const [repliesByComment, setRepliesByComment] = useState({});
   const [likedComments, setLikedComments] = useState({});
-
-  const [reportTarget, setReportTarget] = useState(null);
+  const [likedReplies, setLikedReplies] = useState({});
+  const [busyLikes, setBusyLikes] = useState({});
 
   const actorName = userProfile?.username || user?.displayName || user?.email || 'Student';
 
@@ -100,6 +99,24 @@ function CommentSection({
 
     return () => unsubs.forEach((u) => u());
   }, [parentCollection, parentId, comments, user]);
+
+  // Track which replies the current user has liked (so the heart shows the right state)
+  useEffect(() => {
+    if (!user || !parentCollection || !parentId) return undefined;
+    const unsubs = [];
+    Object.entries(repliesByComment).forEach(([commentId, replies]) => {
+      replies.forEach((r) => {
+        unsubs.push(
+          onSnapshot(
+            doc(db, parentCollection, parentId, 'comments', commentId, 'replies', r.id, 'likes', user.uid),
+            (snap) => setLikedReplies((prev) => (prev[r.id] === snap.exists() ? prev : { ...prev, [r.id]: snap.exists() })),
+            () => {}
+          )
+        );
+      });
+    });
+    return () => unsubs.forEach((u) => u());
+  }, [repliesByComment, user, parentCollection, parentId]);
 
   const handlePostComment = async (e) => {
     e.preventDefault();
@@ -172,45 +189,45 @@ function CommentSection({
     }
   };
 
+  const runLikeToggle = async (key, refs) => {
+    if (busyLikes[key]) return;
+    setBusyLikes((prev) => ({ ...prev, [key]: true }));
+    try {
+      await runTransaction(db, async (tx) => {
+        const itemSnap = await tx.get(refs.item);
+        if (!itemSnap.exists()) throw new Error('This item no longer exists.');
+        const likeSnap = await tx.get(refs.like);
+        const count = Number(itemSnap.data().likeCount || 0);
+        if (likeSnap.exists()) {
+          tx.delete(refs.like);
+          tx.update(refs.item, { likeCount: Math.max(0, count - 1) });
+        } else {
+          tx.set(refs.like, { userId: user.uid, createdAt: serverTimestamp() });
+          tx.update(refs.item, { likeCount: count + 1 });
+        }
+      });
+    } catch (err) {
+      alert('Could not update like: ' + (err?.message || 'please try again.'));
+    } finally {
+      setBusyLikes((prev) => ({ ...prev, [key]: false }));
+    }
+  };
+
   const handleToggleCommentLike = async (comment) => {
     if (!user) return navigate('/login');
     if (isSuspended) return;
-
-    const cRef = doc(db, parentCollection, parentId, 'comments', comment.id);
-    const lRef = doc(db, parentCollection, parentId, 'comments', comment.id, 'likes', user.uid);
-    await runTransaction(db, async (tx) => {
-      const cSnap = await tx.get(cRef);
-      if (!cSnap.exists()) return;
-      const lSnap = await tx.get(lRef);
-      const count = Number(cSnap.data().likeCount || 0);
-      if (lSnap.exists()) {
-        tx.delete(lRef);
-        tx.update(cRef, { likeCount: Math.max(0, count - 1) });
-      } else {
-        tx.set(lRef, { userId: user.uid, createdAt: serverTimestamp() });
-        tx.update(cRef, { likeCount: count + 1 });
-      }
+    await runLikeToggle(`c_${comment.id}`, {
+      item: doc(db, parentCollection, parentId, 'comments', comment.id),
+      like: doc(db, parentCollection, parentId, 'comments', comment.id, 'likes', user.uid),
     });
   };
 
   const handleToggleReplyLike = async (commentId, reply) => {
     if (!user) return navigate('/login');
     if (isSuspended) return;
-
-    const rRef = doc(db, parentCollection, parentId, 'comments', commentId, 'replies', reply.id);
-    const lRef = doc(db, parentCollection, parentId, 'comments', commentId, 'replies', reply.id, 'likes', user.uid);
-    await runTransaction(db, async (tx) => {
-      const rSnap = await tx.get(rRef);
-      if (!rSnap.exists()) return;
-      const lSnap = await tx.get(lRef);
-      const count = Number(rSnap.data().likeCount || 0);
-      if (lSnap.exists()) {
-        tx.delete(lRef);
-        tx.update(rRef, { likeCount: Math.max(0, count - 1) });
-      } else {
-        tx.set(lRef, { userId: user.uid, createdAt: serverTimestamp() });
-        tx.update(rRef, { likeCount: count + 1 });
-      }
+    await runLikeToggle(`r_${reply.id}`, {
+      item: doc(db, parentCollection, parentId, 'comments', commentId, 'replies', reply.id),
+      like: doc(db, parentCollection, parentId, 'comments', commentId, 'replies', reply.id, 'likes', user.uid),
     });
   };
 
@@ -283,7 +300,7 @@ function CommentSection({
             const replies = repliesByComment[c.id] || [];
             const isExpanded = expandedReplies[c.id] ?? true;
             const canEdit = user && c.userId === user.uid && !isSuspended;
-            const canDel = canManageContent(userProfile, user?.uid, c) || isAdmin;
+            const canDel = canManageContent(userProfile, user?.uid, c);
             const isLiked = Boolean(likedComments[c.id]);
 
             return (
@@ -317,6 +334,7 @@ function CommentSection({
                     type="button"
                     className={`like-pill-btn ${isLiked ? 'liked' : ''}`}
                     onClick={() => handleToggleCommentLike(c)}
+                    disabled={Boolean(busyLikes[`c_${c.id}`])}
                   >
                     <IconHeart size={13} filled={isLiked} /> {Number(c.likeCount || 0)}
                   </button>
@@ -336,17 +354,6 @@ function CommentSection({
                       {isExpanded ? 'Hide replies' : `Show ${replies.length} replies`}
                     </button>
                   )}
-                  <button
-                    type="button"
-                    className="btn-ghost btn-sm"
-                    onClick={() =>
-                      user
-                        ? setReportTarget({ type: 'comment', id: c.id, title: c.text.slice(0, 60) })
-                        : navigate('/login')
-                    }
-                  >
-                    <IconFlag size={12} /> Report
-                  </button>
                   {canEdit && (
                     <button
                       type="button"
@@ -385,7 +392,7 @@ function CommentSection({
                   <div className="replies-thread">
                     {replies.map((rep) => {
                       const canEditRep = user && rep.userId === user.uid && !isSuspended;
-                      const canDelRep = canManageContent(userProfile, user?.uid, rep) || isAdmin;
+                      const canDelRep = canManageContent(userProfile, user?.uid, rep);
                       return (
                         <div key={rep.id} className="reply-item">
                           <div className="comment-head">
@@ -411,19 +418,13 @@ function CommentSection({
                           )}
 
                           <div className="comment-actions">
-                            <button type="button" className="like-pill-btn" onClick={() => handleToggleReplyLike(c.id, rep)}>
-                              <IconHeart size={12} /> {Number(rep.likeCount || 0)}
-                            </button>
                             <button
                               type="button"
-                              className="btn-ghost btn-sm"
-                              onClick={() =>
-                                user
-                                  ? setReportTarget({ type: 'reply', id: rep.id, title: rep.text.slice(0, 60) })
-                                  : navigate('/login')
-                              }
+                              className={`like-pill-btn ${likedReplies[rep.id] ? 'liked' : ''}`}
+                              onClick={() => handleToggleReplyLike(c.id, rep)}
+                              disabled={Boolean(busyLikes[`r_${rep.id}`])}
                             >
-                              Report
+                              <IconHeart size={12} filled={Boolean(likedReplies[rep.id])} /> {Number(rep.likeCount || 0)}
                             </button>
                             {canEditRep && (
                               <button
@@ -453,15 +454,6 @@ function CommentSection({
           })}
         </div>
       )}
-
-      <ReportModal
-        isOpen={Boolean(reportTarget)}
-        onClose={() => setReportTarget(null)}
-        targetType={reportTarget?.type || 'comment'}
-        targetId={reportTarget?.id || ''}
-        targetTitle={reportTarget?.title || ''}
-        parentPath={`${parentCollection}/${parentId}`}
-      />
     </div>
   );
 }
